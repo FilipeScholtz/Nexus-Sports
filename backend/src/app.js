@@ -1,0 +1,237 @@
+import express from 'express';
+import jwt from 'jsonwebtoken';
+import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import {
+  haversine, aproximarCoordenada, faixaDistancia, validarCoordenada,
+} from './geo.js';
+
+const SEGREDO = process.env.JWT_SECRET || 'segredo-apenas-para-prototipo';
+const IDADE_MINIMA = 18;
+const RAIO_PADRAO_M = 5000;
+const RAIO_MAXIMO_M = 20000;
+
+function hashSenha(senha) {
+  const sal = randomBytes(16).toString('hex');
+  return `${sal}:${scryptSync(senha, sal, 32).toString('hex')}`;
+}
+
+function senhaConfere(senha, armazenado) {
+  const [sal, hash] = armazenado.split(':');
+  const calculado = scryptSync(senha, sal, 32);
+  return timingSafeEqual(calculado, Buffer.from(hash, 'hex'));
+}
+
+function idade(dataNascimento, hoje = new Date()) {
+  const n = new Date(`${dataNascimento}T00:00:00Z`);
+  if (Number.isNaN(n.getTime())) return null;
+  let anos = hoje.getUTCFullYear() - n.getUTCFullYear();
+  const antesDoAniversario =
+    hoje.getUTCMonth() < n.getUTCMonth() ||
+    (hoje.getUTCMonth() === n.getUTCMonth() && hoje.getUTCDate() < n.getUTCDate());
+  if (antesDoAniversario) anos -= 1;
+  return anos;
+}
+
+export function criarApp(db) {
+  const app = express();
+  app.use(express.json());
+
+  const falha = (res, status, erro) => res.status(status).json({ erro });
+
+  function autenticar(req, res, next) {
+    const cabecalho = req.headers.authorization || '';
+    const token = cabecalho.startsWith('Bearer ') ? cabecalho.slice(7) : null;
+    if (!token) return falha(res, 401, 'Token ausente');
+    try {
+      req.usuarioId = jwt.verify(token, SEGREDO).sub;
+      next();
+    } catch {
+      falha(res, 401, 'Token inválido ou expirado');
+    }
+  }
+
+  // Há bloqueio em qualquer direção entre os dois usuários?
+  const existeBloqueio = (a, b) =>
+    !!db.prepare(
+      `SELECT 1 FROM bloqueio
+       WHERE (bloqueador_id = ? AND bloqueado_id = ?) OR (bloqueador_id = ? AND bloqueado_id = ?)`
+    ).get(a, b, b, a);
+
+  // ---------- Autenticação (RF01, RF02) ----------
+  app.post('/auth/cadastro', (req, res) => {
+    const { nome, email, senha, data_nascimento: nasc } = req.body || {};
+    if (!nome || !email || !senha || !nasc) return falha(res, 400, 'Campos obrigatórios ausentes');
+    if (!/^\S+@\S+\.\S+$/.test(email)) return falha(res, 400, 'E-mail inválido');
+    if (String(senha).length < 8) return falha(res, 400, 'Senha deve ter ao menos 8 caracteres');
+    const anos = idade(nasc);
+    if (anos === null) return falha(res, 400, 'Data de nascimento inválida');
+    if (anos < IDADE_MINIMA) return falha(res, 403, 'Cadastro permitido apenas para maiores de 18 anos');
+    if (db.prepare('SELECT 1 FROM usuario WHERE email = ?').get(email)) {
+      return falha(res, 409, 'E-mail já cadastrado');
+    }
+    const r = db
+      .prepare('INSERT INTO usuario (nome, email, senha_hash, data_nascimento) VALUES (?, ?, ?, ?)')
+      .run(nome, email, hashSenha(String(senha)), nasc);
+    res.status(201).json({ id: Number(r.lastInsertRowid), nome, email });
+  });
+
+  app.post('/auth/login', (req, res) => {
+    const { email, senha } = req.body || {};
+    const u = db.prepare('SELECT * FROM usuario WHERE email = ?').get(email || '');
+    if (!u || !senhaConfere(String(senha || ''), u.senha_hash)) {
+      return falha(res, 401, 'Credenciais inválidas');
+    }
+    const token = jwt.sign({ sub: u.id }, SEGREDO, { expiresIn: '2h' });
+    res.json({ token });
+  });
+
+  // ---------- Perfil e modalidades (RF03) ----------
+  app.get('/modalidades', autenticar, (req, res) => {
+    res.json(db.prepare('SELECT id, nome FROM modalidade ORDER BY nome').all());
+  });
+
+  app.put('/me/modalidades', autenticar, (req, res) => {
+    const ids = req.body?.modalidades;
+    if (!Array.isArray(ids)) return falha(res, 400, 'Informe a lista de modalidades');
+    const existe = db.prepare('SELECT 1 FROM modalidade WHERE id = ?');
+    if (!ids.every((i) => Number.isInteger(i) && existe.get(i))) {
+      return falha(res, 400, 'Modalidade inexistente');
+    }
+    db.prepare('DELETE FROM usuario_modalidade WHERE usuario_id = ?').run(req.usuarioId);
+    const ins = db.prepare('INSERT INTO usuario_modalidade (usuario_id, modalidade_id) VALUES (?, ?)');
+    ids.forEach((i) => ins.run(req.usuarioId, i));
+    res.json({ modalidades: ids });
+  });
+
+  // ---------- Política de localização (RF04, RN01 a RN03) ----------
+  // Sem consentimento explícito nada é gravado. Com consentimento, grava-se apenas a
+  // coordenada aproximada (centro de célula de ~555 m); a coordenada exata é descartada.
+  app.put('/me/localizacao', autenticar, (req, res) => {
+    const { consentimento, lat, lng } = req.body || {};
+    if (typeof consentimento !== 'boolean') return falha(res, 400, 'Informe o consentimento (true/false)');
+    if (!consentimento) {
+      db.prepare(
+        'UPDATE usuario SET compartilha_localizacao = 0, lat_aprox = NULL, lng_aprox = NULL WHERE id = ?'
+      ).run(req.usuarioId);
+      return res.json({ compartilha_localizacao: false });
+    }
+    if (!validarCoordenada(lat, lng)) return falha(res, 400, 'Coordenadas inválidas');
+    const a = aproximarCoordenada(lat, lng);
+    db.prepare(
+      'UPDATE usuario SET compartilha_localizacao = 1, lat_aprox = ?, lng_aprox = ? WHERE id = ?'
+    ).run(a.lat, a.lng, req.usuarioId);
+    res.json({ compartilha_localizacao: true, precisao: 'aproximada (~500 m)' });
+  });
+
+  // ---------- Locais esportivos (RF05) ----------
+  app.get('/locais', autenticar, (req, res) => {
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    const raio = Math.min(Number(req.query.raio_m) || RAIO_PADRAO_M, RAIO_MAXIMO_M);
+    if (!validarCoordenada(lat, lng)) return falha(res, 400, 'Coordenadas inválidas');
+    const lista = db
+      .prepare('SELECT id, nome, latitude, longitude, descricao FROM local_esportivo')
+      .all()
+      .map((l) => ({ ...l, distancia_m: Math.round(haversine(lat, lng, l.latitude, l.longitude)) }))
+      .filter((l) => l.distancia_m <= raio)
+      .sort((a, b) => a.distancia_m - b.distancia_m);
+    res.json(lista);
+  });
+
+  // ---------- Praticantes próximos (RF06, RN04 a RN07) ----------
+  app.get('/usuarios/proximos', autenticar, (req, res) => {
+    const eu = db.prepare('SELECT * FROM usuario WHERE id = ?').get(req.usuarioId);
+    if (!eu.compartilha_localizacao) {
+      return falha(res, 403, 'Compartilhe sua localização para ver praticantes próximos');
+    }
+    const raio = Math.min(Number(req.query.raio_m) || RAIO_PADRAO_M, RAIO_MAXIMO_M);
+    const modalidadeId = req.query.modalidade_id ? Number(req.query.modalidade_id) : null;
+
+    const candidatos = db
+      .prepare(
+        `SELECT id, nome, lat_aprox, lng_aprox FROM usuario
+         WHERE id <> ? AND compartilha_localizacao = 1`
+      )
+      .all(req.usuarioId);
+
+    const modalidadesDe = db.prepare(
+      `SELECT m.id, m.nome FROM usuario_modalidade um
+       JOIN modalidade m ON m.id = um.modalidade_id WHERE um.usuario_id = ?`
+    );
+
+    const resultado = [];
+    for (const c of candidatos) {
+      if (existeBloqueio(req.usuarioId, c.id)) continue;
+      const mods = modalidadesDe.all(c.id);
+      if (modalidadeId && !mods.some((m) => m.id === modalidadeId)) continue;
+      const d = haversine(eu.lat_aprox, eu.lng_aprox, c.lat_aprox, c.lng_aprox);
+      if (d > raio) continue;
+      // Somente faixa de distância: coordenadas nunca saem do servidor.
+      resultado.push({ id: c.id, nome: c.nome, modalidades: mods, distancia: faixaDistancia(d), _d: d });
+    }
+    resultado.sort((a, b) => a._d - b._d);
+    res.json(resultado.map(({ _d, ...resto }) => resto));
+  });
+
+  // ---------- Grupos (RF07, RF08) ----------
+  app.post('/grupos', autenticar, (req, res) => {
+    const { nome, modalidade_id: modId, local_id: localId, data_hora: dataHora } = req.body || {};
+    if (!nome || !modId || !localId || !dataHora) return falha(res, 400, 'Campos obrigatórios ausentes');
+    if (!db.prepare('SELECT 1 FROM modalidade WHERE id = ?').get(modId)) return falha(res, 400, 'Modalidade inexistente');
+    if (!db.prepare('SELECT 1 FROM local_esportivo WHERE id = ?').get(localId)) return falha(res, 400, 'Local inexistente');
+    const r = db
+      .prepare('INSERT INTO grupo (nome, modalidade_id, local_id, criador_id, data_hora) VALUES (?, ?, ?, ?, ?)')
+      .run(nome, modId, localId, req.usuarioId, dataHora);
+    const id = Number(r.lastInsertRowid);
+    db.prepare('INSERT INTO participante_grupo (grupo_id, usuario_id) VALUES (?, ?)').run(id, req.usuarioId);
+    res.status(201).json({ id, nome });
+  });
+
+  app.get('/grupos', autenticar, (req, res) => {
+    const modalidadeId = req.query.modalidade_id ? Number(req.query.modalidade_id) : null;
+    const linhas = db
+      .prepare(
+        `SELECT g.id, g.nome, g.data_hora, g.criador_id, m.nome AS modalidade, l.nome AS local,
+                (SELECT COUNT(*) FROM participante_grupo p WHERE p.grupo_id = g.id) AS participantes
+         FROM grupo g
+         JOIN modalidade m ON m.id = g.modalidade_id
+         JOIN local_esportivo l ON l.id = g.local_id
+         ${modalidadeId ? 'WHERE g.modalidade_id = ?' : ''}
+         ORDER BY g.data_hora`
+      )
+      .all(...(modalidadeId ? [modalidadeId] : []));
+    res.json(linhas.filter((g) => !existeBloqueio(req.usuarioId, g.criador_id)));
+  });
+
+  app.post('/grupos/:id/entrar', autenticar, (req, res) => {
+    const g = db.prepare('SELECT * FROM grupo WHERE id = ?').get(Number(req.params.id));
+    if (!g) return falha(res, 404, 'Grupo não encontrado');
+    if (existeBloqueio(req.usuarioId, g.criador_id)) return falha(res, 403, 'Entrada não permitida');
+    if (db.prepare('SELECT 1 FROM participante_grupo WHERE grupo_id = ? AND usuario_id = ?').get(g.id, req.usuarioId)) {
+      return falha(res, 409, 'Você já participa deste grupo');
+    }
+    db.prepare('INSERT INTO participante_grupo (grupo_id, usuario_id) VALUES (?, ?)').run(g.id, req.usuarioId);
+    res.status(201).json({ grupo_id: g.id });
+  });
+
+  // ---------- Segurança: bloquear e denunciar (RF09, RF10) ----------
+  app.post('/bloqueios', autenticar, (req, res) => {
+    const alvo = Number(req.body?.usuario_id);
+    if (!Number.isInteger(alvo) || alvo === req.usuarioId) return falha(res, 400, 'Usuário inválido');
+    if (!db.prepare('SELECT 1 FROM usuario WHERE id = ?').get(alvo)) return falha(res, 404, 'Usuário não encontrado');
+    db.prepare('INSERT OR IGNORE INTO bloqueio (bloqueador_id, bloqueado_id) VALUES (?, ?)').run(req.usuarioId, alvo);
+    res.status(201).json({ bloqueado_id: alvo });
+  });
+
+  app.post('/denuncias', autenticar, (req, res) => {
+    const alvo = Number(req.body?.usuario_id);
+    const motivo = (req.body?.motivo || '').trim();
+    if (!Number.isInteger(alvo) || alvo === req.usuarioId) return falha(res, 400, 'Usuário inválido');
+    if (!motivo) return falha(res, 400, 'Informe o motivo da denúncia');
+    if (!db.prepare('SELECT 1 FROM usuario WHERE id = ?').get(alvo)) return falha(res, 404, 'Usuário não encontrado');
+    db.prepare('INSERT INTO denuncia (denunciante_id, denunciado_id, motivo) VALUES (?, ?, ?)').run(req.usuarioId, alvo, motivo);
+    res.status(201).json({ registrada: true });
+  });
+
+  return app;
+}

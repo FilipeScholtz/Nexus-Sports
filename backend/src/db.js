@@ -1,0 +1,90 @@
+import { DatabaseSync } from 'node:sqlite';
+
+// Banco do protótipo: SQLite (o alvo de produção previsto é MySQL, com o mesmo modelo).
+export function abrirBanco(arquivo = ':memory:') {
+  const db = new DatabaseSync(arquivo);
+  db.exec(`
+    PRAGMA foreign_keys = ON;
+
+    CREATE TABLE IF NOT EXISTS usuario (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      nome TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      senha_hash TEXT NOT NULL,
+      data_nascimento TEXT NOT NULL,
+      compartilha_localizacao INTEGER NOT NULL DEFAULT 0,
+      lat_aprox REAL,
+      lng_aprox REAL,
+      criado_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS modalidade (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      nome TEXT NOT NULL UNIQUE
+    );
+
+    CREATE TABLE IF NOT EXISTS usuario_modalidade (
+      usuario_id INTEGER NOT NULL REFERENCES usuario(id),
+      modalidade_id INTEGER NOT NULL REFERENCES modalidade(id),
+      PRIMARY KEY (usuario_id, modalidade_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS local_esportivo (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      nome TEXT NOT NULL,
+      latitude REAL NOT NULL,
+      longitude REAL NOT NULL,
+      descricao TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS grupo (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      nome TEXT NOT NULL,
+      modalidade_id INTEGER NOT NULL REFERENCES modalidade(id),
+      local_id INTEGER NOT NULL REFERENCES local_esportivo(id),
+      criador_id INTEGER NOT NULL REFERENCES usuario(id),
+      data_hora TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS participante_grupo (
+      grupo_id INTEGER NOT NULL REFERENCES grupo(id),
+      usuario_id INTEGER NOT NULL REFERENCES usuario(id),
+      PRIMARY KEY (grupo_id, usuario_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS bloqueio (
+      bloqueador_id INTEGER NOT NULL REFERENCES usuario(id),
+      bloqueado_id INTEGER NOT NULL REFERENCES usuario(id),
+      PRIMARY KEY (bloqueador_id, bloqueado_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS denuncia (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      denunciante_id INTEGER NOT NULL REFERENCES usuario(id),
+      denunciado_id INTEGER NOT NULL REFERENCES usuario(id),
+      motivo TEXT NOT NULL,
+      criado_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+  return db;
+}
+
+// Dados iniciais: modalidades e locais de exemplo em Porto Alegre (coordenadas aproximadas).
+export function popularBase(db) {
+  const modalidades = ['Corrida', 'Futebol', 'Vôlei', 'Tênis', 'Basquete', 'Ciclismo'];
+  const insMod = db.prepare('INSERT OR IGNORE INTO modalidade (nome) VALUES (?)');
+  modalidades.forEach((m) => insMod.run(m));
+
+  const locais = [
+    ['Parque Farroupilha (Redenção)', -30.0346, -51.2177, 'Parque urbano com pista de corrida e quadras'],
+    ['Orla do Guaíba', -30.0453, -51.2336, 'Calçadão para corrida e ciclismo'],
+    ['Parque Marinha do Brasil', -30.0511, -51.2262, 'Pista de corrida, quadras e ciclovia'],
+    ['Parque Moinhos de Vento (Parcão)', -30.0261, -51.2023, 'Pista de caminhada e áreas abertas'],
+  ];
+  const insLocal = db.prepare(
+    'INSERT INTO local_esportivo (nome, latitude, longitude, descricao) VALUES (?, ?, ?, ?)'
+  );
+  if (db.prepare('SELECT COUNT(*) AS n FROM local_esportivo').get().n === 0) {
+    locais.forEach((l) => insLocal.run(...l));
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "nexus-sports-api",
+  "version": "0.1.0",
+  "description": "Fatia funcional do back-end do MVP: autenticação, localização protegida, proximidade, grupos e moderação",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test --test-reporter=spec tests/api.test.js",
+    "bench": "node scripts/benchmark.js"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "jsonwebtoken": "^9.0.3"
+  }
+}

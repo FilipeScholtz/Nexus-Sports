@@ -1,0 +1,186 @@
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { abrirBanco, popularBase } from '../src/db.js';
+import { criarApp } from '../src/app.js';
+import { haversine, aproximarCoordenada } from '../src/geo.js';
+
+let servidor, base, db;
+
+before(async () => {
+  db = abrirBanco(':memory:');
+  popularBase(db);
+  servidor = criarApp(db).listen(0);
+  base = `http://localhost:${servidor.address().port}`;
+});
+after(() => servidor.close());
+
+async function req(metodo, caminho, corpo, token) {
+  const r = await fetch(base + caminho, {
+    method: metodo,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: corpo ? JSON.stringify(corpo) : undefined,
+  });
+  return { status: r.status, corpo: await r.json() };
+}
+
+async function novoUsuario(nome, nasc = '1998-05-10') {
+  const email = `${nome.toLowerCase()}@teste.com`;
+  const c = await req('POST', '/auth/cadastro', { nome, email, senha: 'senha1234', data_nascimento: nasc });
+  const l = await req('POST', '/auth/login', { email, senha: 'senha1234' });
+  return { id: c.corpo.id, token: l.corpo.token };
+}
+
+// Pontos de referência (Porto Alegre)
+const CENTRO = { lat: -30.0346, lng: -51.2177 };
+
+test('CT01 cadastro de adulto válido retorna 201', async () => {
+  const r = await req('POST', '/auth/cadastro', { nome: 'Ana', email: 'ana@teste.com', senha: 'senha1234', data_nascimento: '1995-03-02' });
+  assert.equal(r.status, 201);
+});
+
+test('CT02 cadastro de menor de 18 anos é recusado (403)', async () => {
+  const r = await req('POST', '/auth/cadastro', { nome: 'Menor', email: 'menor@teste.com', senha: 'senha1234', data_nascimento: '2015-01-01' });
+  assert.equal(r.status, 403);
+});
+
+test('CT03 e-mail duplicado retorna 409', async () => {
+  const r = await req('POST', '/auth/cadastro', { nome: 'Ana2', email: 'ana@teste.com', senha: 'senha1234', data_nascimento: '1995-03-02' });
+  assert.equal(r.status, 409);
+});
+
+test('CT04 login com senha errada retorna 401 e com senha correta retorna token', async () => {
+  const ruim = await req('POST', '/auth/login', { email: 'ana@teste.com', senha: 'errada123' });
+  assert.equal(ruim.status, 401);
+  const bom = await req('POST', '/auth/login', { email: 'ana@teste.com', senha: 'senha1234' });
+  assert.equal(bom.status, 200);
+  assert.ok(bom.corpo.token);
+});
+
+test('CT05 rota protegida sem token retorna 401', async () => {
+  const r = await req('GET', '/modalidades');
+  assert.equal(r.status, 401);
+});
+
+test('CT06 senha não é armazenada em texto puro', () => {
+  const u = db.prepare("SELECT senha_hash FROM usuario WHERE email = 'ana@teste.com'").get();
+  assert.notEqual(u.senha_hash, 'senha1234');
+  assert.ok(u.senha_hash.includes(':'));
+});
+
+test('CT07 sem consentimento, ver próximos é negado (403)', async () => {
+  const u = await novoUsuario('Bruno');
+  const r = await req('GET', '/usuarios/proximos', null, u.token);
+  assert.equal(r.status, 403);
+});
+
+test('CT08 coordenada exata não é persistida, apenas a aproximada', async () => {
+  const u = await novoUsuario('Carla');
+  const exata = { lat: -30.034612, lng: -51.217791 };
+  const r = await req('PUT', '/me/localizacao', { consentimento: true, ...exata }, u.token);
+  assert.equal(r.status, 200);
+  const linha = db.prepare('SELECT lat_aprox, lng_aprox FROM usuario WHERE id = ?').get(u.id);
+  assert.notEqual(linha.lat_aprox, exata.lat);
+  assert.notEqual(linha.lng_aprox, exata.lng);
+  const erro = haversine(exata.lat, exata.lng, linha.lat_aprox, linha.lng_aprox);
+  assert.ok(erro <= 400, `erro de aproximação ${erro.toFixed(0)} m excede 400 m`);
+});
+
+test('CT09 revogar consentimento apaga a localização armazenada', async () => {
+  const u = await novoUsuario('Diego');
+  await req('PUT', '/me/localizacao', { consentimento: true, ...CENTRO }, u.token);
+  await req('PUT', '/me/localizacao', { consentimento: false }, u.token);
+  const l = db.prepare('SELECT compartilha_localizacao, lat_aprox, lng_aprox FROM usuario WHERE id = ?').get(u.id);
+  assert.equal(l.compartilha_localizacao, 0);
+  assert.equal(l.lat_aprox, null);
+  assert.equal(l.lng_aprox, null);
+});
+
+test('CT10 locais retornam ordenados por distância e respeitam o raio', async () => {
+  const u = await novoUsuario('Elisa');
+  const r = await req('GET', `/locais?lat=${CENTRO.lat}&lng=${CENTRO.lng}&raio_m=3000`, null, u.token);
+  assert.equal(r.status, 200);
+  assert.ok(r.corpo.length >= 1);
+  assert.ok(r.corpo.every((l) => l.distancia_m <= 3000));
+  const ds = r.corpo.map((l) => l.distancia_m);
+  assert.deepEqual(ds, [...ds].sort((a, b) => a - b));
+});
+
+test('CT11 próximos: resposta traz faixa de distância e nenhuma coordenada', async () => {
+  const a = await novoUsuario('Fabio');
+  const b = await novoUsuario('Gabi');
+  await req('PUT', '/me/modalidades', { modalidades: [1] }, b.token);
+  await req('PUT', '/me/localizacao', { consentimento: true, lat: -30.0346, lng: -51.2177 }, a.token);
+  await req('PUT', '/me/localizacao', { consentimento: true, lat: -30.0400, lng: -51.2200 }, b.token);
+  const r = await req('GET', '/usuarios/proximos?raio_m=5000', null, a.token);
+  assert.equal(r.status, 200);
+  const achado = r.corpo.find((x) => x.id === b.id);
+  assert.ok(achado, 'Gabi deveria aparecer');
+  assert.match(achado.distancia, /km/);
+  const texto = JSON.stringify(achado);
+  assert.ok(!/lat|lng|latitude|longitude/i.test(texto), 'resposta não pode expor coordenadas');
+});
+
+test('CT12 filtro por modalidade só retorna praticantes da modalidade', async () => {
+  const a = await novoUsuario('Hugo');
+  const b = await novoUsuario('Iris');
+  const c = await novoUsuario('Joao');
+  await req('PUT', '/me/modalidades', { modalidades: [1] }, b.token); // Corrida
+  await req('PUT', '/me/modalidades', { modalidades: [2] }, c.token); // Futebol
+  for (const u of [a, b, c]) await req('PUT', '/me/localizacao', { consentimento: true, ...CENTRO }, u.token);
+  const r = await req('GET', '/usuarios/proximos?modalidade_id=1', null, a.token);
+  const ids = r.corpo.map((x) => x.id);
+  assert.ok(ids.includes(b.id));
+  assert.ok(!ids.includes(c.id));
+});
+
+test('CT13 usuário bloqueado deixa de aparecer nos dois sentidos', async () => {
+  const a = await novoUsuario('Kleber');
+  const b = await novoUsuario('Lara');
+  for (const u of [a, b]) await req('PUT', '/me/localizacao', { consentimento: true, ...CENTRO }, u.token);
+  assert.ok((await req('GET', '/usuarios/proximos', null, a.token)).corpo.some((x) => x.id === b.id));
+  await req('POST', '/bloqueios', { usuario_id: b.id }, a.token);
+  assert.ok(!(await req('GET', '/usuarios/proximos', null, a.token)).corpo.some((x) => x.id === b.id));
+  assert.ok(!(await req('GET', '/usuarios/proximos', null, b.token)).corpo.some((x) => x.id === a.id));
+});
+
+test('CT14 denúncia exige motivo e é registrada', async () => {
+  const a = await novoUsuario('Marcos');
+  const b = await novoUsuario('Nina');
+  const sem = await req('POST', '/denuncias', { usuario_id: b.id }, a.token);
+  assert.equal(sem.status, 400);
+  const com = await req('POST', '/denuncias', { usuario_id: b.id, motivo: 'Comportamento inadequado' }, a.token);
+  assert.equal(com.status, 201);
+});
+
+test('CT15 criar grupo e entrar em grupo; entrada duplicada retorna 409', async () => {
+  const a = await novoUsuario('Otavio');
+  const b = await novoUsuario('Paula');
+  const g = await req('POST', '/grupos', { nome: 'Corrida das 7h', modalidade_id: 1, local_id: 1, data_hora: '2026-10-20T07:00' }, a.token);
+  assert.equal(g.status, 201);
+  const entrou = await req('POST', `/grupos/${g.corpo.id}/entrar`, null, b.token);
+  assert.equal(entrou.status, 201);
+  const dup = await req('POST', `/grupos/${g.corpo.id}/entrar`, null, b.token);
+  assert.equal(dup.status, 409);
+  const lista = await req('GET', '/grupos?modalidade_id=1', null, b.token);
+  assert.equal(lista.corpo.find((x) => x.id === g.corpo.id).participantes, 2);
+});
+
+test('CT16 criador do grupo que bloqueou o usuário impede a entrada (403)', async () => {
+  const a = await novoUsuario('Quirino');
+  const b = await novoUsuario('Rita');
+  const g = await req('POST', '/grupos', { nome: 'Vôlei', modalidade_id: 3, local_id: 2, data_hora: '2026-10-21T18:00' }, a.token);
+  await req('POST', '/bloqueios', { usuario_id: b.id }, a.token);
+  const r = await req('POST', `/grupos/${g.corpo.id}/entrar`, null, b.token);
+  assert.equal(r.status, 403);
+});
+
+test('CT17 aproximação de coordenada: erro máximo na grade é inferior a 400 m (amostra de 1000 pontos)', () => {
+  let max = 0;
+  for (let i = 0; i < 1000; i++) {
+    const lat = -30.1 + Math.random() * 0.15;
+    const lng = -51.3 + Math.random() * 0.15;
+    const a = aproximarCoordenada(lat, lng);
+    max = Math.max(max, haversine(lat, lng, a.lat, a.lng));
+  }
+  assert.ok(max < 400, `erro máximo observado: ${max.toFixed(0)} m`);
+});
