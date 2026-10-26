@@ -184,3 +184,26 @@ test('CT17 aproximação de coordenada: erro máximo na grade é inferior a 400 
   }
   assert.ok(max < 400, `erro máximo observado: ${max.toFixed(0)} m`);
 });
+
+test('CT18 perfil próprio traz modalidades e consentimento, sem coordenadas', async () => {
+  const u = await novoUsuario('Sofia');
+  await req('PUT', '/me/modalidades', { modalidades: [1, 3] }, u.token);
+  await req('PUT', '/me/localizacao', { consentimento: true, ...CENTRO }, u.token);
+  const r = await req('GET', '/me', null, u.token);
+  assert.equal(r.status, 200);
+  assert.equal(r.corpo.nome, 'Sofia');
+  assert.equal(r.corpo.compartilha_localizacao, true);
+  assert.deepEqual(r.corpo.modalidades.map((m) => m.id).sort(), [1, 3]);
+  assert.ok(!/lat|lng|latitude|longitude|senha/i.test(JSON.stringify(r.corpo)), 'perfil não pode expor coordenadas nem senha');
+});
+
+test('CT19 lista de grupos indica se o usuário já participa', async () => {
+  const a = await novoUsuario('Tiago');
+  const b = await novoUsuario('Ursula');
+  const g = await req('POST', '/grupos', { nome: 'Basquete', modalidade_id: 5, local_id: 3, data_hora: '2026-10-22T19:00' }, a.token);
+  const doGrupo = async (token) => (await req('GET', '/grupos', null, token)).corpo.find((x) => x.id === g.corpo.id);
+  assert.equal((await doGrupo(a.token)).participando, true);
+  assert.equal((await doGrupo(b.token)).participando, false);
+  await req('POST', `/grupos/${g.corpo.id}/entrar`, null, b.token);
+  assert.equal((await doGrupo(b.token)).participando, true);
+});

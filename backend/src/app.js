@@ -10,7 +10,7 @@ const IDADE_MINIMA = 18;
 const RAIO_PADRAO_M = 5000;
 const RAIO_MAXIMO_M = 20000;
 
-function hashSenha(senha) {
+export function hashSenha(senha) {
   const sal = randomBytes(16).toString('hex');
   return `${sal}:${scryptSync(senha, sal, 32).toString('hex')}`;
 }
@@ -103,6 +103,21 @@ export function criarApp(db) {
     res.json({ modalidades: ids });
   });
 
+  // Perfil do próprio usuário: sem coordenadas, nem mesmo as aproximadas (RNF07).
+  app.get('/me', autenticar, (req, res) => {
+    const u = db
+      .prepare('SELECT id, nome, email, compartilha_localizacao FROM usuario WHERE id = ?')
+      .get(req.usuarioId);
+    if (!u) return falha(res, 404, 'Usuário não encontrado');
+    const modalidades = db
+      .prepare(
+        `SELECT m.id, m.nome FROM usuario_modalidade um
+         JOIN modalidade m ON m.id = um.modalidade_id WHERE um.usuario_id = ?`
+      )
+      .all(req.usuarioId);
+    res.json({ ...u, compartilha_localizacao: !!u.compartilha_localizacao, modalidades });
+  });
+
   // ---------- Política de localização (RF04, RN01 a RN03) ----------
   // Sem consentimento explícito nada é gravado. Com consentimento, grava-se apenas a
   // coordenada aproximada (centro de célula de ~555 m); a coordenada exata é descartada.
@@ -192,15 +207,21 @@ export function criarApp(db) {
     const linhas = db
       .prepare(
         `SELECT g.id, g.nome, g.data_hora, g.criador_id, m.nome AS modalidade, l.nome AS local,
-                (SELECT COUNT(*) FROM participante_grupo p WHERE p.grupo_id = g.id) AS participantes
+                (SELECT COUNT(*) FROM participante_grupo p WHERE p.grupo_id = g.id) AS participantes,
+                EXISTS (SELECT 1 FROM participante_grupo p
+                        WHERE p.grupo_id = g.id AND p.usuario_id = ?) AS participando
          FROM grupo g
          JOIN modalidade m ON m.id = g.modalidade_id
          JOIN local_esportivo l ON l.id = g.local_id
          ${modalidadeId ? 'WHERE g.modalidade_id = ?' : ''}
          ORDER BY g.data_hora`
       )
-      .all(...(modalidadeId ? [modalidadeId] : []));
-    res.json(linhas.filter((g) => !existeBloqueio(req.usuarioId, g.criador_id)));
+      .all(req.usuarioId, ...(modalidadeId ? [modalidadeId] : []));
+    res.json(
+      linhas
+        .filter((g) => !existeBloqueio(req.usuarioId, g.criador_id))
+        .map((g) => ({ ...g, participando: !!g.participando }))
+    );
   });
 
   app.post('/grupos/:id/entrar', autenticar, (req, res) => {
