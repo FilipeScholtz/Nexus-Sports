@@ -6,9 +6,26 @@ const BASE = process.env.EXPO_PUBLIC_API_URL;
 let aoExpirar = () => {};
 export const definirAoExpirar = (fn) => { aoExpirar = fn; };
 
-export const salvarToken = (t) => SecureStore.setItemAsync('token', t);
-export const lerToken = () => SecureStore.getItemAsync('token');
-export const apagarToken = () => SecureStore.deleteItemAsync('token');
+// O token fica também em memória para evitar ler o armazenamento seguro a cada requisição.
+let tokenAtual = null;
+
+export async function salvarToken(t) {
+  tokenAtual = t;
+  await SecureStore.setItemAsync('token', t);
+}
+
+export async function lerToken() {
+  if (tokenAtual === null) tokenAtual = await SecureStore.getItemAsync('token');
+  return tokenAtual;
+}
+
+export async function apagarToken() {
+  tokenAtual = null;
+  await SecureStore.deleteItemAsync('token');
+}
+
+// Fonte para <Image> de uma foto do servidor (nome aleatório informado pela API).
+export const fonteFoto = (arquivo) => (arquivo ? { uri: `${BASE}/fotos/${arquivo}` } : null);
 
 export async function api(metodo, caminho, corpo) {
   const token = await lerToken();

@@ -29,6 +29,14 @@
         {
           "locationWhenInUsePermission": "O Nexus Sports usa sua localização aproximada (cerca de 500 m) para mostrar espaços esportivos e praticantes próximos."
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "O Nexus Sports acessa suas fotos para você escolher a foto do perfil ou do grupo.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
       ]
     ]
   }

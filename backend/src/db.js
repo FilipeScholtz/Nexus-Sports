@@ -15,6 +15,9 @@ export function abrirBanco(arquivo = ':memory:') {
       compartilha_localizacao INTEGER NOT NULL DEFAULT 0,
       lat_aprox REAL,
       lng_aprox REAL,
+      bio TEXT,
+      foto TEXT,
+      perfil_publico INTEGER NOT NULL DEFAULT 0,
       criado_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -49,7 +52,17 @@ export function abrirBanco(arquivo = ':memory:') {
       modalidade_id INTEGER NOT NULL REFERENCES modalidade(id),
       local_id INTEGER NOT NULL REFERENCES local_esportivo(id),
       criador_id INTEGER NOT NULL REFERENCES usuario(id),
-      data_hora TEXT NOT NULL
+      data_hora TEXT NOT NULL,
+      descricao TEXT,
+      foto TEXT,
+      cancelado INTEGER NOT NULL DEFAULT 0
+    );
+
+    -- Quem foi removido pelo organizador não pode voltar a entrar.
+    CREATE TABLE IF NOT EXISTS grupo_removido (
+      grupo_id INTEGER NOT NULL REFERENCES grupo(id),
+      usuario_id INTEGER NOT NULL REFERENCES usuario(id),
+      PRIMARY KEY (grupo_id, usuario_id)
     );
 
     CREATE TABLE IF NOT EXISTS participante_grupo (

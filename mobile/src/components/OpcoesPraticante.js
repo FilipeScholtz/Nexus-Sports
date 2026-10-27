@@ -1,25 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
-import { Animated, Modal, Pressable, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useState } from 'react';
+import { Pressable, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { IconeEsporte } from '../lib/esportes';
 import { cores, estilos } from '../lib/tema';
 import Avatar from './Avatar';
+import PainelInferior from './PainelInferior';
 
 // Painel inferior com as ações sobre um praticante: denunciar (RF10) e bloquear (RF09, RN06).
 // O bloqueio é confirmado dentro do próprio painel.
 export default function OpcoesPraticante({ pessoa, aoFechar, aoDenunciar, aoBloquear }) {
-  const insets = useSafeAreaInsets();
-  const deslocamento = useRef(new Animated.Value(400)).current;
   const [confirmando, setConfirmando] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState('');
-
-  useEffect(() => {
-    if (!pessoa) return;
-    deslocamento.setValue(400);
-    Animated.timing(deslocamento, { toValue: 0, duration: 220, useNativeDriver: true }).start();
-  }, [pessoa]);
 
   const fechar = () => {
     setConfirmando(false);
@@ -41,28 +33,11 @@ export default function OpcoesPraticante({ pessoa, aoFechar, aoDenunciar, aoBloq
   }
 
   return (
-    <Modal visible={!!pessoa} transparent animationType="fade" onRequestClose={fechar}>
-      <Pressable style={{ flex: 1, backgroundColor: 'rgba(15,23,42,0.5)' }} onPress={fechar} accessibilityLabel="Fechar" />
+    <PainelInferior visivel={!!pessoa} aoFechar={fechar}>
       {pessoa && (
-        <Animated.View
-          style={{
-            position: 'absolute',
-            left: 0,
-            right: 0,
-            bottom: 0,
-            backgroundColor: cores.superficie,
-            borderTopLeftRadius: 20,
-            borderTopRightRadius: 20,
-            paddingHorizontal: 20,
-            paddingTop: 10,
-            paddingBottom: insets.bottom + 16,
-            transform: [{ translateY: deslocamento }],
-          }}
-        >
-          <View style={{ alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: cores.borda, marginBottom: 16 }} />
-
+        <>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 }}>
-            <Avatar nome={pessoa.nome} tamanho={52} />
+            <Avatar nome={pessoa.nome} foto={pessoa.foto} tamanho={52} />
             <View style={{ flex: 1 }}>
               <Text style={{ fontSize: 18, fontWeight: '700', color: cores.texto }}>{pessoa.nome}</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 }}>
@@ -118,9 +93,9 @@ export default function OpcoesPraticante({ pessoa, aoFechar, aoDenunciar, aoBloq
               </Pressable>
             </>
           )}
-        </Animated.View>
+        </>
       )}
-    </Modal>
+    </PainelInferior>
   );
 }
 

@@ -1,6 +1,8 @@
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { resolve } from 'node:path';
+import { NOME_VALIDO, salvarFoto } from './fotos.js';
 import {
   haversine, aproximarCoordenada, faixaDistancia, validarCoordenada,
 } from './geo.js';
@@ -32,9 +34,10 @@ function idade(dataNascimento, hoje = new Date()) {
   return anos;
 }
 
-export function criarApp(db) {
+export function criarApp(db, { pastaFotos = 'uploads' } = {}) {
   const app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: '3mb' })); // fotos chegam em base64 (até 1,5 MB)
+  const pastaFotosAbs = resolve(pastaFotos);
 
   const falha = (res, status, erro) => res.status(status).json({ erro });
 
@@ -222,7 +225,7 @@ export function criarApp(db) {
     const filtro = listaIds(req.query.modalidades) ?? listaIds(req.query.modalidade_id);
     const linhas = db
       .prepare(
-        `SELECT g.id, g.nome, g.data_hora, g.criador_id, m.nome AS modalidade, l.nome AS local,
+        `SELECT g.id, g.nome, g.data_hora, g.criador_id, g.foto, g.cancelado, m.nome AS modalidade, l.nome AS local,
                 (SELECT COUNT(*) FROM participante_grupo p WHERE p.grupo_id = g.id) AS participantes,
                 EXISTS (SELECT 1 FROM participante_grupo p
                         WHERE p.grupo_id = g.id AND p.usuario_id = ?) AS participando
@@ -233,22 +236,141 @@ export function criarApp(db) {
          ORDER BY g.data_hora`
       )
       .all(req.usuarioId, ...(filtro || []));
+    // Grupos cancelados continuam visíveis apenas para quem participa.
     res.json(
       linhas
         .filter((g) => !existeBloqueio(req.usuarioId, g.criador_id))
-        .map((g) => ({ ...g, participando: !!g.participando }))
+        .map((g) => ({ ...g, participando: !!g.participando, cancelado: !!g.cancelado }))
+        .filter((g) => !g.cancelado || g.participando)
     );
   });
 
+  const buscarGrupo = (id) => db.prepare('SELECT * FROM grupo WHERE id = ?').get(Number(id));
+  const participa = (grupoId, usuarioId) =>
+    !!db.prepare('SELECT 1 FROM participante_grupo WHERE grupo_id = ? AND usuario_id = ?').get(grupoId, usuarioId);
+
+  // Carrega o grupo e confirma que quem chama é o organizador; responde o erro e devolve null caso contrário.
+  function grupoDoDono(req, res) {
+    const g = buscarGrupo(req.params.id);
+    let erro = null;
+    if (!g) erro = [404, 'Grupo não encontrado'];
+    else if (g.criador_id !== req.usuarioId) erro = [403, 'Apenas o organizador pode fazer isso'];
+    else if (g.cancelado) erro = [409, 'Grupo cancelado'];
+    if (erro) {
+      falha(res, ...erro);
+      return null;
+    }
+    return g;
+  }
+
+  // ---------- Detalhes e gestão do grupo (RF12) ----------
+  // A lista de participantes só é exibida a quem participa; os demais veem organizador e total.
+  app.get('/grupos/:id', autenticar, (req, res) => {
+    const g = buscarGrupo(req.params.id);
+    if (!g || existeBloqueio(req.usuarioId, g.criador_id)) return falha(res, 404, 'Grupo não encontrado');
+    const souParticipante = participa(g.id, req.usuarioId);
+    if (g.cancelado && !souParticipante) return falha(res, 404, 'Grupo não encontrado');
+    const modalidade = db.prepare('SELECT id, nome FROM modalidade WHERE id = ?').get(g.modalidade_id);
+    const local = db.prepare('SELECT id, nome, latitude, longitude FROM local_esportivo WHERE id = ?').get(g.local_id);
+    const criador = db.prepare('SELECT id, nome FROM usuario WHERE id = ?').get(g.criador_id);
+    const participantes = db
+      .prepare(
+        `SELECT u.id, u.nome, u.foto, u.perfil_publico FROM participante_grupo p
+         JOIN usuario u ON u.id = p.usuario_id WHERE p.grupo_id = ? ORDER BY u.nome`
+      )
+      .all(g.id);
+    res.json({
+      id: g.id,
+      nome: g.nome,
+      descricao: g.descricao,
+      foto: g.foto,
+      data_hora: g.data_hora,
+      cancelado: !!g.cancelado,
+      modalidade,
+      local,
+      criador,
+      eh_organizador: g.criador_id === req.usuarioId,
+      participando: souParticipante,
+      total_participantes: participantes.length,
+      participantes: souParticipante
+        ? participantes.map((u) => ({
+          id: u.id,
+          nome: u.nome,
+          foto: u.perfil_publico ? u.foto : null,
+          organizador: u.id === g.criador_id,
+        }))
+        : null,
+    });
+  });
+
+  app.put('/grupos/:id', autenticar, (req, res) => {
+    const g = grupoDoDono(req, res);
+    if (!g) return;
+    const nome = req.body?.nome === undefined ? g.nome : String(req.body.nome).trim();
+    const descricao = req.body?.descricao === undefined ? g.descricao : String(req.body.descricao).trim();
+    if (!nome || nome.length > 60) return falha(res, 400, 'O nome deve ter entre 1 e 60 caracteres');
+    if (descricao && descricao.length > 500) return falha(res, 400, 'A descrição deve ter até 500 caracteres');
+    db.prepare('UPDATE grupo SET nome = ?, descricao = ? WHERE id = ?').run(nome, descricao || null, g.id);
+    res.json({ id: g.id, nome, descricao: descricao || null });
+  });
+
+  app.put('/grupos/:id/foto', autenticar, (req, res) => {
+    const g = grupoDoDono(req, res);
+    if (!g) return;
+    try {
+      const foto = salvarFoto(pastaFotosAbs, req.body?.imagem, 'grupo', g.foto);
+      db.prepare('UPDATE grupo SET foto = ? WHERE id = ?').run(foto, g.id);
+      res.json({ foto });
+    } catch (e) {
+      falha(res, 400, e.message);
+    }
+  });
+
+  app.post('/grupos/:id/cancelar', autenticar, (req, res) => {
+    const g = grupoDoDono(req, res);
+    if (!g) return;
+    db.prepare('UPDATE grupo SET cancelado = 1 WHERE id = ?').run(g.id);
+    res.json({ id: g.id, cancelado: true });
+  });
+
+  // O organizador remove alguém, ou o próprio participante sai (usuarioId = ele mesmo).
+  app.delete('/grupos/:id/participantes/:usuarioId', autenticar, (req, res) => {
+    const g = buscarGrupo(req.params.id);
+    if (!g) return falha(res, 404, 'Grupo não encontrado');
+    const alvo = Number(req.params.usuarioId);
+    const saindo = alvo === req.usuarioId;
+    if (saindo && g.criador_id === req.usuarioId) {
+      return falha(res, 400, 'O organizador não pode sair; cancele o grupo');
+    }
+    if (!saindo && g.criador_id !== req.usuarioId) return falha(res, 403, 'Apenas o organizador pode remover participantes');
+    if (!participa(g.id, alvo)) return falha(res, 404, 'Participante não encontrado');
+    db.prepare('DELETE FROM participante_grupo WHERE grupo_id = ? AND usuario_id = ?').run(g.id, alvo);
+    if (!saindo) db.prepare('INSERT OR IGNORE INTO grupo_removido (grupo_id, usuario_id) VALUES (?, ?)').run(g.id, alvo);
+    res.json({ grupo_id: g.id, usuario_id: alvo });
+  });
+
   app.post('/grupos/:id/entrar', autenticar, (req, res) => {
-    const g = db.prepare('SELECT * FROM grupo WHERE id = ?').get(Number(req.params.id));
+    const g = buscarGrupo(req.params.id);
     if (!g) return falha(res, 404, 'Grupo não encontrado');
     if (existeBloqueio(req.usuarioId, g.criador_id)) return falha(res, 403, 'Entrada não permitida');
-    if (db.prepare('SELECT 1 FROM participante_grupo WHERE grupo_id = ? AND usuario_id = ?').get(g.id, req.usuarioId)) {
-      return falha(res, 409, 'Você já participa deste grupo');
+    if (g.cancelado) return falha(res, 409, 'Grupo cancelado');
+    if (db.prepare('SELECT 1 FROM grupo_removido WHERE grupo_id = ? AND usuario_id = ?').get(g.id, req.usuarioId)) {
+      return falha(res, 403, 'Você foi removido deste grupo pelo organizador');
     }
+    if (participa(g.id, req.usuarioId)) return falha(res, 409, 'Você já participa deste grupo');
     db.prepare('INSERT INTO participante_grupo (grupo_id, usuario_id) VALUES (?, ?)').run(g.id, req.usuarioId);
     res.status(201).json({ grupo_id: g.id });
+  });
+
+  // ---------- Fotos ----------
+  // URL de capacidade: o nome aleatório (96 bits) não é enumerável e só é revelado pela API
+  // a quem pode ver a foto. O nome é validado, sem acesso a outros arquivos do servidor.
+  // (Sem exigir token porque o <Image> do Android não envia cabeçalhos de autenticação.)
+  app.get('/fotos/:arquivo', (req, res) => {
+    if (!NOME_VALIDO.test(req.params.arquivo)) return falha(res, 404, 'Foto não encontrada');
+    res.sendFile(req.params.arquivo, { root: pastaFotosAbs }, (erro) => {
+      if (erro && !res.headersSent) falha(res, 404, 'Foto não encontrada');
+    });
   });
 
   // ---------- Segurança: bloquear e denunciar (RF09, RF10) ----------

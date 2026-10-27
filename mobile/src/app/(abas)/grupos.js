@@ -1,10 +1,10 @@
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Image, Pressable, Text, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import FiltroEsportes, { filtroInicial, idsDoFiltro } from '../../components/FiltroEsportes';
-import { api } from '../../lib/api';
+import { api, fonteFoto } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { IconeEsporte } from '../../lib/esportes';
 import { formatarDataHora } from '../../lib/formato';
@@ -81,24 +81,33 @@ export default function Grupos() {
           )
         }
         renderItem={({ item: g }) => (
-          <View
-            style={{
-              backgroundColor: cores.superficie,
+          <Pressable
+            onPress={() => router.push(`/grupos/${g.id}`)}
+            accessibilityRole="button"
+            accessibilityLabel={`Abrir grupo ${g.nome}`}
+            style={({ pressed }) => ({
+              backgroundColor: pressed ? '#FFF4EC' : cores.superficie,
               borderWidth: 1,
               borderColor: cores.borda,
               borderRadius: 10,
               padding: 12,
               marginBottom: 8,
-            }}
+              opacity: g.cancelado ? 0.7 : 1,
+            })}
           >
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: '#FFF4EC', alignItems: 'center', justifyContent: 'center' }}>
-                <IconeEsporte nome={g.modalidade} size={22} color={cores.primaria} />
-              </View>
+              {g.foto ? (
+                <Image source={fonteFoto(g.foto)} style={{ width: 40, height: 40, borderRadius: 20 }} />
+              ) : (
+                <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: '#FFF4EC', alignItems: 'center', justifyContent: 'center' }}>
+                  <IconeEsporte nome={g.modalidade} size={22} color={cores.primaria} />
+                </View>
+              )}
               <View style={{ flex: 1 }}>
                 <Text style={{ fontSize: 16, fontWeight: '700', color: cores.texto }}>{g.nome}</Text>
                 <Text style={{ fontSize: 13, color: cores.textoSuave }}>{g.modalidade}</Text>
               </View>
+              <Ionicons name="chevron-forward" size={20} color={cores.textoSuave} />
             </View>
 
             <View style={{ marginTop: 8, gap: 4 }}>
@@ -113,7 +122,12 @@ export default function Grupos() {
               </Text>
             </View>
 
-            {g.participando ? (
+            {g.cancelado ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 }}>
+                <Ionicons name="close-circle" size={20} color={cores.erro} />
+                <Text style={{ color: cores.erro, fontWeight: '700' }}>Cancelado</Text>
+              </View>
+            ) : g.participando ? (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 }}>
                 <Ionicons name="checkmark-circle" size={20} color={cores.primaria} />
                 <Text style={{ color: cores.primaria, fontWeight: '700' }}>Você participa</Text>
@@ -127,7 +141,7 @@ export default function Grupos() {
                 <Text style={estilos.botaoTexto}>{entrando === g.id ? 'Entrando...' : 'Entrar'}</Text>
               </Pressable>
             )}
-          </View>
+          </Pressable>
         )}
       />
     </SafeAreaView>

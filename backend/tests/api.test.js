@@ -1,5 +1,8 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { abrirBanco, popularBase } from '../src/db.js';
 import { criarApp } from '../src/app.js';
 import { haversine, aproximarCoordenada } from '../src/geo.js';
@@ -9,7 +12,7 @@ let servidor, base, db;
 before(async () => {
   db = abrirBanco(':memory:');
   popularBase(db);
-  servidor = criarApp(db).listen(0);
+  servidor = criarApp(db, { pastaFotos: mkdtempSync(join(tmpdir(), 'nexus-fotos-')) }).listen(0);
   base = `http://localhost:${servidor.address().port}`;
 });
 after(() => servidor.close());
@@ -245,4 +248,81 @@ test('CT22 lista de grupos filtrada por lista de modalidades', async () => {
   assert.ok(ids.includes(tenis.corpo.id));
   assert.ok(!ids.includes(ciclismo.corpo.id));
   assert.ok(r.corpo.every((g) => ['Tênis', 'Corrida'].includes(g.modalidade)));
+});
+
+// Grupo de teste: a cria, b entra, c fica de fora.
+async function grupoComParticipante(sufixo) {
+  const a = await novoUsuario(`Dono${sufixo}`);
+  const b = await novoUsuario(`Membro${sufixo}`);
+  const c = await novoUsuario(`Fora${sufixo}`);
+  const g = await req('POST', '/grupos', { nome: `Grupo ${sufixo}`, modalidade_id: 2, local_id: 1, data_hora: '2026-12-01T10:00' }, a.token);
+  await req('POST', `/grupos/${g.corpo.id}/entrar`, null, b.token);
+  return { a, b, c, id: g.corpo.id };
+}
+
+const JPEG_FALSO = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200)]).toString('base64');
+
+test('CT23 detalhe do grupo: participantes visíveis apenas para quem participa', async () => {
+  const { a, b, c, id } = await grupoComParticipante('A');
+  const dono = await req('GET', `/grupos/${id}`, null, a.token);
+  assert.equal(dono.status, 200);
+  assert.equal(dono.corpo.eh_organizador, true);
+  assert.equal(dono.corpo.participantes.length, 2);
+  const membro = await req('GET', `/grupos/${id}`, null, b.token);
+  assert.ok(membro.corpo.participantes.some((p) => p.id === a.id && p.organizador));
+  const fora = await req('GET', `/grupos/${id}`, null, c.token);
+  assert.equal(fora.corpo.participantes, null);
+  assert.equal(fora.corpo.total_participantes, 2);
+  assert.equal(fora.corpo.criador.id, a.id);
+});
+
+test('CT24 apenas o organizador edita nome e descrição', async () => {
+  const { a, b, id } = await grupoComParticipante('B');
+  const negado = await req('PUT', `/grupos/${id}`, { descricao: 'Invasão' }, b.token);
+  assert.equal(negado.status, 403);
+  const ok = await req('PUT', `/grupos/${id}`, { descricao: 'Levem água' }, a.token);
+  assert.equal(ok.status, 200);
+  assert.equal((await req('GET', `/grupos/${id}`, null, b.token)).corpo.descricao, 'Levem água');
+});
+
+test('CT25 foto do grupo: só JPEG, só o organizador, nome aleatório e sem acesso a outros arquivos', async () => {
+  const { a, b, id } = await grupoComParticipante('C');
+  assert.equal((await req('PUT', `/grupos/${id}/foto`, { imagem: JPEG_FALSO }, b.token)).status, 403);
+  assert.equal((await req('PUT', `/grupos/${id}/foto`, { imagem: Buffer.from('texto').toString('base64') }, a.token)).status, 400);
+  const ok = await req('PUT', `/grupos/${id}/foto`, { imagem: JPEG_FALSO }, a.token);
+  assert.equal(ok.status, 200);
+  assert.match(ok.corpo.foto, /^grupo-[0-9a-f]{24}\.jpg$/);
+  const foto = await fetch(`${base}/fotos/${ok.corpo.foto}`);
+  assert.equal(foto.status, 200);
+  assert.match(foto.headers.get('content-type'), /image\/jpeg/);
+  for (const invalido of ['..%2Fdados.sqlite', 'grupo-123.jpg', 'grupo-000000000000000000000000.jpg']) {
+    assert.equal((await fetch(`${base}/fotos/${invalido}`)).status, 404, invalido);
+  }
+});
+
+test('CT26 organizador remove participante, que não pode voltar; outros não removem', async () => {
+  const { a, b, c, id } = await grupoComParticipante('D');
+  assert.equal((await req('DELETE', `/grupos/${id}/participantes/${a.id}`, null, b.token)).status, 403);
+  const removido = await req('DELETE', `/grupos/${id}/participantes/${b.id}`, null, a.token);
+  assert.equal(removido.status, 200);
+  assert.equal((await req('POST', `/grupos/${id}/entrar`, null, b.token)).status, 403);
+  assert.equal((await req('POST', `/grupos/${id}/entrar`, null, c.token)).status, 201);
+});
+
+test('CT27 participante sai do grupo; organizador não pode sair', async () => {
+  const { a, b, id } = await grupoComParticipante('E');
+  assert.equal((await req('DELETE', `/grupos/${id}/participantes/${b.id}`, null, b.token)).status, 200);
+  assert.equal((await req('GET', `/grupos/${id}`, null, a.token)).corpo.total_participantes, 1);
+  assert.equal((await req('POST', `/grupos/${id}/entrar`, null, b.token)).status, 201);
+  assert.equal((await req('DELETE', `/grupos/${id}/participantes/${a.id}`, null, a.token)).status, 400);
+});
+
+test('CT28 grupo cancelado: ninguém entra e some da lista de quem não participa', async () => {
+  const { a, b, c, id } = await grupoComParticipante('F');
+  assert.equal((await req('POST', `/grupos/${id}/cancelar`, null, b.token)).status, 403);
+  assert.equal((await req('POST', `/grupos/${id}/cancelar`, null, a.token)).status, 200);
+  assert.equal((await req('POST', `/grupos/${id}/entrar`, null, c.token)).status, 409);
+  assert.ok(!(await req('GET', '/grupos', null, c.token)).corpo.some((g) => g.id === id));
+  const doMembro = (await req('GET', '/grupos', null, b.token)).corpo.find((g) => g.id === id);
+  assert.equal(doMembro.cancelado, true);
 });
