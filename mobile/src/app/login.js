@@ -61,6 +61,9 @@ export default function Login() {
         </Pressable>
 
         <Link href="/cadastro" style={estilos.link}>Criar conta</Link>
+        <Link href="/recuperar-senha" style={[estilos.link, { color: cores.textoSuave, marginTop: 14 }]}>
+          Esqueci minha senha
+        </Link>
       </ScrollView>
     </KeyboardAvoidingView>
   );

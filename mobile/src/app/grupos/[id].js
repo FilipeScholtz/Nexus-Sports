@@ -102,6 +102,25 @@ export default function DetalheGrupo() {
 
         {!!erro && <Text style={estilos.erro}>{erro}</Text>}
 
+        {grupo.participando && (
+          <Pressable
+            onPress={() => router.push(`/grupos/chat/${grupo.id}`)}
+            style={({ pressed }) => [
+              estilos.botao,
+              pressed && estilos.botaoPressionado,
+              { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, marginTop: 0, marginBottom: 16 },
+            ]}
+          >
+            <Ionicons name="chatbubbles-outline" size={20} color="#FFFFFF" />
+            <Text style={estilos.botaoTexto}>Chat do grupo</Text>
+            {grupo.chat_nao_lidas > 0 && (
+              <View style={{ minWidth: 22, height: 22, borderRadius: 11, paddingHorizontal: 6, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={{ color: cores.primaria, fontSize: 12, fontWeight: '700' }}>{grupo.chat_nao_lidas}</Text>
+              </View>
+            )}
+          </Pressable>
+        )}
+
         <View style={secao}>
           <Text style={estilos.rotulo}>Descrição</Text>
           <Text style={{ color: grupo.descricao ? cores.texto : cores.textoSuave, fontSize: 15 }}>

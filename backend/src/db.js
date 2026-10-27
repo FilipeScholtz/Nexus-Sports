@@ -87,6 +87,41 @@ export function abrirBanco(arquivo = ':memory:') {
     );
     CREATE INDEX IF NOT EXISTS idx_mensagem_par ON mensagem (remetente_id, destinatario_id);
 
+    CREATE TABLE IF NOT EXISTS mensagem_grupo (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      grupo_id INTEGER NOT NULL REFERENCES grupo(id),
+      remetente_id INTEGER NOT NULL REFERENCES usuario(id),
+      texto TEXT NOT NULL,
+      criado_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_mensagem_grupo ON mensagem_grupo (grupo_id, id);
+
+    -- Por participante: a partir de qual mensagem enxerga o chat (quem entra depois não vê o
+    -- histórico anterior) e até qual já leu. Sem linha = vê tudo e não leu nada.
+    CREATE TABLE IF NOT EXISTS chat_grupo_membro (
+      grupo_id INTEGER NOT NULL REFERENCES grupo(id),
+      usuario_id INTEGER NOT NULL REFERENCES usuario(id),
+      desde_id INTEGER NOT NULL DEFAULT 0,
+      lida_id INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (grupo_id, usuario_id)
+    );
+
+    -- Versão das sessões: trocar ou redefinir a senha incrementa e invalida tokens antigos.
+    CREATE TABLE IF NOT EXISTS sessao_versao (
+      usuario_id INTEGER PRIMARY KEY REFERENCES usuario(id),
+      versao INTEGER NOT NULL DEFAULT 0
+    );
+
+    -- Códigos de recuperação de senha (guardados com hash, válidos por 15 minutos).
+    CREATE TABLE IF NOT EXISTS recuperacao_senha (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      usuario_id INTEGER NOT NULL REFERENCES usuario(id),
+      codigo_hash TEXT NOT NULL,
+      expira_em INTEGER NOT NULL,
+      tentativas INTEGER NOT NULL DEFAULT 0,
+      usado INTEGER NOT NULL DEFAULT 0
+    );
+
     CREATE TABLE IF NOT EXISTS denuncia (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       denunciante_id INTEGER NOT NULL REFERENCES usuario(id),

@@ -4,9 +4,10 @@ import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Avatar from '../../components/Avatar';
+import CampoSenha from '../../components/CampoSenha';
 import Confirmacao from '../../components/Confirmacao';
 import PainelInferior from '../../components/PainelInferior';
-import { api } from '../../lib/api';
+import { api, salvarToken } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { IconeEsporte } from '../../lib/esportes';
 import { escolherFoto } from '../../lib/fotos';
@@ -21,6 +22,8 @@ export default function Perfil() {
   const [enviandoFoto, setEnviandoFoto] = useState(false);
   const [editando, setEditando] = useState(false);
   const [confirmacao, setConfirmacao] = useState(null);
+  const [trocandoSenha, setTrocandoSenha] = useState(false);
+  const [avisoSenha, setAvisoSenha] = useState('');
 
   async function executar(acao) {
     setErro('');
@@ -132,6 +135,15 @@ export default function Perfil() {
           )}
         </View>
 
+        <View style={cartao}>
+          <Text style={estilos.rotulo}>Segurança</Text>
+          <Text style={{ color: cores.textoSuave }}>Ao trocar a senha, os outros aparelhos conectados são desconectados.</Text>
+          {!!avisoSenha && <Text style={{ color: cores.primaria, fontWeight: '600', marginTop: 8 }}>{avisoSenha}</Text>}
+          <Pressable onPress={() => { setAvisoSenha(''); setTrocandoSenha(true); }} style={estilos.botaoSecundario}>
+            <Text style={estilos.botaoSecundarioTexto}>Trocar senha</Text>
+          </Pressable>
+        </View>
+
         <Pressable
           onPress={async () => { await sair(); router.replace('/login'); }}
           style={({ pressed }) => [estilos.botao, pressed && estilos.botaoPressionado]}
@@ -141,6 +153,11 @@ export default function Perfil() {
       </ScrollView>
 
       <Confirmacao pedido={confirmacao} aoFechar={() => setConfirmacao(null)} />
+      <TrocarSenha
+        aberto={trocandoSenha}
+        aoFechar={() => setTrocandoSenha(false)}
+        aoConcluir={() => setAvisoSenha('Senha alterada com sucesso.')}
+      />
       <EditarPerfil
         aberto={editando}
         usuario={usuario}
@@ -148,6 +165,62 @@ export default function Perfil() {
         aoSalvar={(dados) => executar(() => api('PUT', '/me/perfil', dados))}
       />
     </SafeAreaView>
+  );
+}
+
+// Troca de senha (RF15). O servidor devolve um token novo para manter este aparelho conectado.
+function TrocarSenha({ aberto, aoFechar, aoConcluir }) {
+  const [atual, setAtual] = useState('');
+  const [nova, setNova] = useState('');
+  const [confirmacao, setConfirmacao] = useState('');
+  const [erro, setErro] = useState('');
+  const [salvando, setSalvando] = useState(false);
+
+  const fechar = () => {
+    setAtual('');
+    setNova('');
+    setConfirmacao('');
+    setErro('');
+    aoFechar();
+  };
+
+  async function salvar() {
+    setErro('');
+    if (nova.length < 8) return setErro('A nova senha deve ter ao menos 8 caracteres.');
+    if (nova !== confirmacao) return setErro('As senhas não coincidem.');
+    setSalvando(true);
+    try {
+      const { token } = await api('PUT', '/me/senha', { senha_atual: atual, nova_senha: nova });
+      await salvarToken(token);
+      fechar();
+      aoConcluir();
+    } catch (e) {
+      setErro(e.message);
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  const completo = atual && nova && confirmacao;
+
+  return (
+    <PainelInferior visivel={aberto} aoFechar={fechar}>
+      <Text style={[estilos.rotulo, { fontSize: 18, marginBottom: 12 }]}>Trocar senha</Text>
+      <Text style={estilos.rotulo}>Senha atual</Text>
+      <CampoSenha value={atual} onChangeText={setAtual} placeholder="Sua senha atual" />
+      <Text style={estilos.rotulo}>Nova senha</Text>
+      <CampoSenha value={nova} onChangeText={setNova} placeholder="Mínimo de 8 caracteres" />
+      <Text style={estilos.rotulo}>Confirmar nova senha</Text>
+      <CampoSenha value={confirmacao} onChangeText={setConfirmacao} placeholder="Repita a nova senha" />
+      {!!erro && <Text style={estilos.erro}>{erro}</Text>}
+      <Pressable
+        onPress={salvar}
+        disabled={salvando || !completo}
+        style={({ pressed }) => [estilos.botao, pressed && estilos.botaoPressionado, (salvando || !completo) && estilos.botaoDesativado]}
+      >
+        <Text style={estilos.botaoTexto}>{salvando ? 'Salvando...' : 'Trocar senha'}</Text>
+      </Pressable>
+    </PainelInferior>
   );
 }
 

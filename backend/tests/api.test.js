@@ -8,11 +8,15 @@ import { criarApp } from '../src/app.js';
 import { haversine, aproximarCoordenada } from '../src/geo.js';
 
 let servidor, base, db;
+const emailsEnviados = [];
 
 before(async () => {
   db = abrirBanco(':memory:');
   popularBase(db);
-  servidor = criarApp(db, { pastaFotos: mkdtempSync(join(tmpdir(), 'nexus-fotos-')) }).listen(0);
+  servidor = criarApp(db, {
+    pastaFotos: mkdtempSync(join(tmpdir(), 'nexus-fotos-')),
+    enviarEmail: (para, assunto, texto) => emailsEnviados.push({ para, assunto, texto }),
+  }).listen(0);
   base = `http://localhost:${servidor.address().port}`;
 });
 after(() => servidor.close());
@@ -453,4 +457,115 @@ test('CT38 busca incremental: ?depois retorna só mensagens novas, em ordem', as
   const novas = (await req('GET', `/mensagens/${b.id}?depois=${m1.corpo.id}`, null, a.token)).corpo.mensagens;
   assert.deepEqual(novas.map((m) => m.texto), ['dois', 'três']);
   assert.deepEqual(novas.map((m) => m.minha), [false, true]);
+});
+
+const textosDoChat = async (grupoId, token) =>
+  (await req('GET', `/grupos/${grupoId}/mensagens`, null, token)).corpo.mensagens.map((m) => m.texto);
+
+test('CT39 chat do grupo: só participantes leem e escrevem; removido perde o acesso', async () => {
+  const { a, b, c, id } = await grupoComParticipante('G');
+  assert.equal((await req('POST', `/grupos/${id}/mensagens`, { texto: 'Quem leva a bola?' }, b.token)).status, 201);
+  const doDono = (await req('GET', `/grupos/${id}/mensagens`, null, a.token)).corpo.mensagens;
+  assert.equal(doDono[0].autor.id, b.id);
+  assert.equal(doDono[0].minha, false);
+  assert.equal((await req('GET', `/grupos/${id}/mensagens`, null, c.token)).status, 403);
+  assert.equal((await req('POST', `/grupos/${id}/mensagens`, { texto: 'Oi' }, c.token)).status, 403);
+  await req('DELETE', `/grupos/${id}/participantes/${b.id}`, null, a.token);
+  assert.equal((await req('GET', `/grupos/${id}/mensagens`, null, b.token)).status, 403);
+});
+
+test('CT40 quem entra no grupo vê apenas as mensagens enviadas depois da entrada', async () => {
+  const { a, c, id } = await grupoComParticipante('H');
+  await req('POST', `/grupos/${id}/mensagens`, { texto: 'antes' }, a.token);
+  await req('POST', `/grupos/${id}/entrar`, null, c.token);
+  await req('POST', `/grupos/${id}/mensagens`, { texto: 'depois' }, a.token);
+  assert.deepEqual(await textosDoChat(id, c.token), ['depois']);
+  assert.deepEqual(await textosDoChat(id, a.token), ['antes', 'depois']);
+});
+
+test('CT41 membros com bloqueio entre si não veem as mensagens um do outro no grupo', async () => {
+  const { a, b, c, id } = await grupoComParticipante('I');
+  await req('POST', `/grupos/${id}/entrar`, null, c.token);
+  await req('POST', '/bloqueios', { usuario_id: c.id }, b.token);
+  await req('POST', `/grupos/${id}/mensagens`, { texto: 'do B' }, b.token);
+  await req('POST', `/grupos/${id}/mensagens`, { texto: 'do C' }, c.token);
+  assert.deepEqual(await textosDoChat(id, b.token), ['do B']);
+  assert.deepEqual(await textosDoChat(id, c.token), ['do C']);
+  assert.deepEqual(await textosDoChat(id, a.token), ['do B', 'do C']);
+});
+
+test('CT42 não lidas do grupo entram no total e zeram ao ler; grupo cancelado fica só leitura', async () => {
+  const { a, b, id } = await grupoComParticipante('J');
+  await req('POST', `/grupos/${id}/mensagens`, { texto: 'um' }, a.token);
+  await req('POST', `/grupos/${id}/mensagens`, { texto: 'dois' }, a.token);
+  assert.equal((await req('GET', '/conversas/nao-lidas', null, b.token)).corpo.total, 2);
+  const chat = (await req('GET', '/conversas/grupos', null, b.token)).corpo.find((c) => c.grupo.id === id);
+  assert.equal(chat.nao_lidas, 2);
+  assert.equal(chat.ultima.texto, 'dois');
+  assert.equal((await req('GET', `/grupos/${id}`, null, b.token)).corpo.chat_nao_lidas, 2);
+  await req('GET', `/grupos/${id}/mensagens`, null, b.token);
+  assert.equal((await req('GET', '/conversas/nao-lidas', null, b.token)).corpo.total, 0);
+  await req('POST', `/grupos/${id}/cancelar`, null, a.token);
+  assert.equal((await req('POST', `/grupos/${id}/mensagens`, { texto: 'e aí?' }, b.token)).status, 409);
+  const leitura = await req('GET', `/grupos/${id}/mensagens`, null, b.token);
+  assert.equal(leitura.status, 200);
+  assert.equal(leitura.corpo.pode_enviar, false);
+});
+
+const login = async (email, senha) => (await req('POST', '/auth/login', { email, senha })).status;
+
+// Pede o código de recuperação e devolve o código "enviado" por e-mail.
+async function pedirCodigo(email) {
+  const antes = emailsEnviados.length;
+  const r = await req('POST', '/auth/esqueci-senha', { email });
+  assert.equal(r.status, 200);
+  return emailsEnviados.slice(antes).map((e) => e.texto.match(/\b(\d{6})\b/)[1])[0];
+}
+
+test('CT43 trocar senha exige a atual, encerra sessões antigas e mantém o aparelho atual', async () => {
+  const u = await novoUsuario('Mauro');
+  const outroAparelho = (await req('POST', '/auth/login', { email: 'mauro@teste.com', senha: 'senha1234' })).corpo.token;
+  assert.equal((await req('PUT', '/me/senha', { senha_atual: 'errada123', nova_senha: 'novaSenha99' }, u.token)).status, 400);
+  assert.equal((await req('PUT', '/me/senha', { senha_atual: 'senha1234', nova_senha: 'curta' }, u.token)).status, 400);
+  const ok = await req('PUT', '/me/senha', { senha_atual: 'senha1234', nova_senha: 'novaSenha99' }, u.token);
+  assert.equal(ok.status, 200);
+  assert.equal((await req('GET', '/me', null, outroAparelho)).status, 401);
+  assert.equal((await req('GET', '/me', null, ok.corpo.token)).status, 200);
+  assert.equal(await login('mauro@teste.com', 'senha1234'), 401);
+  assert.equal(await login('mauro@teste.com', 'novaSenha99'), 200);
+});
+
+test('CT44 esqueci a senha: mesma resposta para e-mail inexistente; código redefine uma única vez', async () => {
+  const u = await novoUsuario('Nadia');
+  const antes = emailsEnviados.length;
+  const inexistente = await req('POST', '/auth/esqueci-senha', { email: 'ninguem@teste.com' });
+  const existente = await req('POST', '/auth/esqueci-senha', { email: 'nadia@teste.com' });
+  assert.deepEqual(inexistente.corpo, existente.corpo);
+  assert.equal(emailsEnviados.length, antes + 1);
+  const codigo = await pedirCodigo('nadia@teste.com');
+  const errado = codigo === '000000' ? '111111' : '000000';
+  assert.equal((await req('POST', '/auth/redefinir-senha', { email: 'nadia@teste.com', codigo: errado, nova_senha: 'outraSenha1' })).status, 400);
+  assert.equal((await req('POST', '/auth/redefinir-senha', { email: 'nadia@teste.com', codigo, nova_senha: 'outraSenha1' })).status, 200);
+  assert.equal(await login('nadia@teste.com', 'outraSenha1'), 200);
+  assert.equal((await req('GET', '/me', null, u.token)).status, 401);
+  assert.equal((await req('POST', '/auth/redefinir-senha', { email: 'nadia@teste.com', codigo, nova_senha: 'maisUma123' })).status, 400);
+});
+
+test('CT45 código de recuperação expirado é recusado', async () => {
+  await novoUsuario('Olga');
+  const codigo = await pedirCodigo('olga@teste.com');
+  db.prepare("UPDATE recuperacao_senha SET expira_em = 0 WHERE usuario_id = (SELECT id FROM usuario WHERE email = 'olga@teste.com')").run();
+  assert.equal((await req('POST', '/auth/redefinir-senha', { email: 'olga@teste.com', codigo, nova_senha: 'novaSenha99' })).status, 400);
+  assert.equal(await login('olga@teste.com', 'senha1234'), 200);
+});
+
+test('CT46 após 5 tentativas erradas, nem o código correto é aceito', async () => {
+  await novoUsuario('Pietra');
+  const codigo = await pedirCodigo('pietra@teste.com');
+  const errado = codigo === '000000' ? '111111' : '000000';
+  for (let i = 0; i < 5; i++) {
+    await req('POST', '/auth/redefinir-senha', { email: 'pietra@teste.com', codigo: errado, nova_senha: 'novaSenha99' });
+  }
+  assert.equal((await req('POST', '/auth/redefinir-senha', { email: 'pietra@teste.com', codigo, nova_senha: 'novaSenha99' })).status, 429);
+  assert.equal(await login('pietra@teste.com', 'senha1234'), 200);
 });
