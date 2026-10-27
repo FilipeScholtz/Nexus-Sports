@@ -1,7 +1,7 @@
 // Popula o banco com dados de demonstração para o uso do app e o teste de usabilidade.
 // Uso: node scripts/seed-demo.js   (centro opcional via DEMO_LAT e DEMO_LNG)
 // Senha de todos os usuários de demonstração: demo12345
-import { abrirBanco, popularBase } from '../src/db.js';
+import { abrirBanco, inserirLocal, popularBase } from '../src/db.js';
 import { hashSenha } from '../src/app.js';
 import { aproximarCoordenada } from '../src/geo.js';
 
@@ -20,17 +20,15 @@ if (db.prepare("SELECT 1 FROM usuario WHERE email = 'demo1@nexus.test'").get()) 
 }
 
 const locais = [
-  ['Parque Germânia', -30.0267, -51.1621, 'Pista de caminhada e quadras poliesportivas'],
-  ['Jardim Botânico', -30.0507, -51.1766, 'Trilhas para caminhada e corrida leve'],
-  ['Usina do Gasômetro', -30.0339, -51.2414, 'Orla com espaço para corrida e ciclismo'],
-  ['Parque Marechal Mascarenhas de Moraes', -30.0071, -51.1458, 'Quadras e campo de futebol'],
-  ['Praça da Encol', -30.0327, -51.1848, 'Quadras de vôlei de areia e basquete'],
-  ['Parque Ararigboia', -30.0577, -51.2049, 'Pista de caminhada e quadras'],
+  ['Parque Germânia', -30.0267, -51.1621, 'Pista de caminhada e quadras poliesportivas',
+    ['Corrida', 'Futebol', 'Basquete']],
+  ['Jardim Botânico', -30.0507, -51.1766, 'Trilhas para caminhada e corrida leve', ['Corrida']],
+  ['Usina do Gasômetro', -30.0339, -51.2414, 'Orla com espaço para corrida e ciclismo', ['Corrida', 'Ciclismo']],
+  ['Parque Marechal Mascarenhas de Moraes', -30.0071, -51.1458, 'Quadras e campo de futebol', ['Futebol', 'Vôlei']],
+  ['Praça da Encol', -30.0327, -51.1848, 'Quadras de vôlei de areia e basquete', ['Vôlei', 'Basquete']],
+  ['Parque Ararigboia', -30.0577, -51.2049, 'Pista de caminhada e quadras', ['Corrida', 'Tênis']],
 ];
-const insLocal = db.prepare(
-  'INSERT INTO local_esportivo (nome, latitude, longitude, descricao) VALUES (?, ?, ?, ?)'
-);
-locais.forEach((l) => insLocal.run(...l));
+locais.forEach((l) => inserirLocal(db, ...l));
 
 const nomes = [
   'Ana Souza', 'Bruno Lima', 'Carla Mendes', 'Diego Rocha', 'Elisa Prado',

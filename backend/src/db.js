@@ -37,6 +37,12 @@ export function abrirBanco(arquivo = ':memory:') {
       descricao TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS local_modalidade (
+      local_id INTEGER NOT NULL REFERENCES local_esportivo(id),
+      modalidade_id INTEGER NOT NULL REFERENCES modalidade(id),
+      PRIMARY KEY (local_id, modalidade_id)
+    );
+
     CREATE TABLE IF NOT EXISTS grupo (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       nome TEXT NOT NULL,
@@ -76,15 +82,28 @@ export function popularBase(db) {
   modalidades.forEach((m) => insMod.run(m));
 
   const locais = [
-    ['Parque Farroupilha (Redenção)', -30.0346, -51.2177, 'Parque urbano com pista de corrida e quadras'],
-    ['Orla do Guaíba', -30.0453, -51.2336, 'Calçadão para corrida e ciclismo'],
-    ['Parque Marinha do Brasil', -30.0511, -51.2262, 'Pista de corrida, quadras e ciclovia'],
-    ['Parque Moinhos de Vento (Parcão)', -30.0261, -51.2023, 'Pista de caminhada e áreas abertas'],
+    ['Parque Farroupilha (Redenção)', -30.0346, -51.2177, 'Parque urbano com pista de corrida e quadras',
+      ['Corrida', 'Futebol', 'Vôlei', 'Basquete']],
+    ['Orla do Guaíba', -30.0453, -51.2336, 'Calçadão para corrida e ciclismo', ['Corrida', 'Ciclismo']],
+    ['Parque Marinha do Brasil', -30.0511, -51.2262, 'Pista de corrida, quadras e ciclovia',
+      ['Corrida', 'Futebol', 'Tênis', 'Ciclismo']],
+    ['Parque Moinhos de Vento (Parcão)', -30.0261, -51.2023, 'Pista de caminhada e áreas abertas', ['Corrida']],
   ];
-  const insLocal = db.prepare(
-    'INSERT INTO local_esportivo (nome, latitude, longitude, descricao) VALUES (?, ?, ?, ?)'
-  );
   if (db.prepare('SELECT COUNT(*) AS n FROM local_esportivo').get().n === 0) {
-    locais.forEach((l) => insLocal.run(...l));
+    locais.forEach((l) => inserirLocal(db, ...l));
   }
+}
+
+// Insere um local esportivo e associa as modalidades que ele comporta (pelo nome).
+export function inserirLocal(db, nome, latitude, longitude, descricao, modalidades = []) {
+  const id = Number(
+    db.prepare('INSERT INTO local_esportivo (nome, latitude, longitude, descricao) VALUES (?, ?, ?, ?)')
+      .run(nome, latitude, longitude, descricao).lastInsertRowid
+  );
+  const ins = db.prepare(
+    `INSERT INTO local_modalidade (local_id, modalidade_id)
+     SELECT ?, id FROM modalidade WHERE nome = ?`
+  );
+  modalidades.forEach((m) => ins.run(id, m));
+  return id;
 }

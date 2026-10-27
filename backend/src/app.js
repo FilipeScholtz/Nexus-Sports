@@ -57,6 +57,15 @@ export function criarApp(db) {
        WHERE (bloqueador_id = ? AND bloqueado_id = ?) OR (bloqueador_id = ? AND bloqueado_id = ?)`
     ).get(a, b, b, a);
 
+  // Lista de ids na query ("1,3" -> [1, 3]); ausente -> null (sem filtro).
+  const listaIds = (valor) =>
+    valor ? String(valor).split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0) : null;
+
+  const modalidadesDoLocal = db.prepare(
+    `SELECT m.id, m.nome FROM local_modalidade lm
+     JOIN modalidade m ON m.id = lm.modalidade_id WHERE lm.local_id = ? ORDER BY m.nome`
+  );
+
   // ---------- Autenticação (RF01, RF02) ----------
   app.post('/auth/cadastro', (req, res) => {
     const { nome, email, senha, data_nascimento: nasc } = req.body || {};
@@ -144,11 +153,17 @@ export function criarApp(db) {
     const lng = Number(req.query.lng);
     const raio = Math.min(Number(req.query.raio_m) || RAIO_PADRAO_M, RAIO_MAXIMO_M);
     if (!validarCoordenada(lat, lng)) return falha(res, 400, 'Coordenadas inválidas');
+    const filtro = listaIds(req.query.modalidades);
     const lista = db
       .prepare('SELECT id, nome, latitude, longitude, descricao FROM local_esportivo')
       .all()
-      .map((l) => ({ ...l, distancia_m: Math.round(haversine(lat, lng, l.latitude, l.longitude)) }))
+      .map((l) => ({
+        ...l,
+        modalidades: modalidadesDoLocal.all(l.id),
+        distancia_m: Math.round(haversine(lat, lng, l.latitude, l.longitude)),
+      }))
       .filter((l) => l.distancia_m <= raio)
+      .filter((l) => !filtro || l.modalidades.some((m) => filtro.includes(m.id)))
       .sort((a, b) => a.distancia_m - b.distancia_m);
     res.json(lista);
   });
@@ -160,7 +175,8 @@ export function criarApp(db) {
       return falha(res, 403, 'Compartilhe sua localização para ver praticantes próximos');
     }
     const raio = Math.min(Number(req.query.raio_m) || RAIO_PADRAO_M, RAIO_MAXIMO_M);
-    const modalidadeId = req.query.modalidade_id ? Number(req.query.modalidade_id) : null;
+    // Aceita uma lista (modalidades=1,3: ao menos uma em comum) ou o filtro único modalidade_id.
+    const filtro = listaIds(req.query.modalidades) ?? listaIds(req.query.modalidade_id);
 
     const candidatos = db
       .prepare(
@@ -178,7 +194,7 @@ export function criarApp(db) {
     for (const c of candidatos) {
       if (existeBloqueio(req.usuarioId, c.id)) continue;
       const mods = modalidadesDe.all(c.id);
-      if (modalidadeId && !mods.some((m) => m.id === modalidadeId)) continue;
+      if (filtro && !mods.some((m) => filtro.includes(m.id))) continue;
       const d = haversine(eu.lat_aprox, eu.lng_aprox, c.lat_aprox, c.lng_aprox);
       if (d > raio) continue;
       // Somente faixa de distância: coordenadas nunca saem do servidor.

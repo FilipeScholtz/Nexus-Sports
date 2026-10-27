@@ -207,3 +207,30 @@ test('CT19 lista de grupos indica se o usuário já participa', async () => {
   await req('POST', `/grupos/${g.corpo.id}/entrar`, null, b.token);
   assert.equal((await doGrupo(b.token)).participando, true);
 });
+
+test('CT20 locais filtrados por modalidade trazem apenas os que comportam o esporte', async () => {
+  const u = await novoUsuario('Vitor');
+  const todos = await req('GET', `/locais?lat=${CENTRO.lat}&lng=${CENTRO.lng}&raio_m=20000`, null, u.token);
+  assert.ok(todos.corpo.every((l) => Array.isArray(l.modalidades)));
+  const tenis = await req('GET', `/locais?lat=${CENTRO.lat}&lng=${CENTRO.lng}&raio_m=20000&modalidades=4`, null, u.token);
+  assert.equal(tenis.status, 200);
+  assert.ok(tenis.corpo.length >= 1);
+  assert.ok(tenis.corpo.length < todos.corpo.length);
+  assert.ok(tenis.corpo.every((l) => l.modalidades.some((m) => m.id === 4)));
+});
+
+test('CT21 próximos com lista de modalidades retorna quem tem ao menos uma em comum', async () => {
+  const a = await novoUsuario('Wagner');
+  const b = await novoUsuario('Xenia');
+  const c = await novoUsuario('Yuri');
+  const d = await novoUsuario('Zelia');
+  await req('PUT', '/me/modalidades', { modalidades: [1] }, b.token); // Corrida
+  await req('PUT', '/me/modalidades', { modalidades: [2] }, c.token); // Futebol
+  await req('PUT', '/me/modalidades', { modalidades: [3] }, d.token); // Vôlei
+  for (const u of [a, b, c, d]) await req('PUT', '/me/localizacao', { consentimento: true, ...CENTRO }, u.token);
+  const r = await req('GET', '/usuarios/proximos?modalidades=1,2', null, a.token);
+  const ids = r.corpo.map((x) => x.id);
+  assert.ok(ids.includes(b.id));
+  assert.ok(ids.includes(c.id));
+  assert.ok(!ids.includes(d.id));
+});
