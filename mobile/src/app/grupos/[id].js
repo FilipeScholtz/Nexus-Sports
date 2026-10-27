@@ -113,7 +113,13 @@ export default function DetalheGrupo() {
           <Text style={estilos.rotulo}>Participantes ({grupo.total_participantes})</Text>
           {grupo.participantes ? (
             grupo.participantes.map((p) => (
-              <View key={p.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 }}>
+              <Pressable
+                key={p.id}
+                onPress={() => p.id !== usuario.id && router.push(`/usuarios/${p.id}`)}
+                disabled={p.id === usuario.id}
+                accessibilityLabel={p.id === usuario.id ? undefined : `Ver perfil de ${p.nome}`}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 }}
+              >
                 <Avatar nome={p.nome} foto={p.foto} tamanho={40} />
                 <View style={{ flex: 1 }}>
                   <Text style={{ fontSize: 15, fontWeight: '600', color: cores.texto }}>
@@ -136,7 +142,7 @@ export default function DetalheGrupo() {
                     <Text style={{ color: cores.erro, fontWeight: '600' }}>Remover</Text>
                   </Pressable>
                 )}
-              </View>
+              </Pressable>
             ))
           ) : (
             <Text style={{ color: cores.textoSuave, fontSize: 15 }}>

@@ -64,6 +64,11 @@ export function criarApp(db, { pastaFotos = 'uploads' } = {}) {
   const listaIds = (valor) =>
     valor ? String(valor).split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0) : null;
 
+  const modalidadesDoUsuario = db.prepare(
+    `SELECT m.id, m.nome FROM usuario_modalidade um
+     JOIN modalidade m ON m.id = um.modalidade_id WHERE um.usuario_id = ? ORDER BY m.nome`
+  );
+
   const modalidadesDoLocal = db.prepare(
     `SELECT m.id, m.nome FROM local_modalidade lm
      JOIN modalidade m ON m.id = lm.modalidade_id WHERE lm.local_id = ? ORDER BY m.nome`
@@ -118,16 +123,44 @@ export function criarApp(db, { pastaFotos = 'uploads' } = {}) {
   // Perfil do próprio usuário: sem coordenadas, nem mesmo as aproximadas (RNF07).
   app.get('/me', autenticar, (req, res) => {
     const u = db
-      .prepare('SELECT id, nome, email, compartilha_localizacao FROM usuario WHERE id = ?')
+      .prepare('SELECT id, nome, email, compartilha_localizacao, bio, foto, perfil_publico FROM usuario WHERE id = ?')
       .get(req.usuarioId);
     if (!u) return falha(res, 404, 'Usuário não encontrado');
-    const modalidades = db
-      .prepare(
-        `SELECT m.id, m.nome FROM usuario_modalidade um
-         JOIN modalidade m ON m.id = um.modalidade_id WHERE um.usuario_id = ?`
-      )
-      .all(req.usuarioId);
-    res.json({ ...u, compartilha_localizacao: !!u.compartilha_localizacao, modalidades });
+    res.json({
+      ...u,
+      compartilha_localizacao: !!u.compartilha_localizacao,
+      perfil_publico: !!u.perfil_publico,
+      modalidades: modalidadesDoUsuario.all(req.usuarioId),
+    });
+  });
+
+  // ---------- Perfil e privacidade (RF14) ----------
+  // Perfil privado (padrão): outros usuários veem apenas o nome.
+  app.put('/me/perfil', autenticar, (req, res) => {
+    const u = db.prepare('SELECT nome, bio, perfil_publico FROM usuario WHERE id = ?').get(req.usuarioId);
+    const corpo = req.body || {};
+    const nome = corpo.nome === undefined ? u.nome : String(corpo.nome).trim();
+    const bio = corpo.bio === undefined ? u.bio : String(corpo.bio).trim();
+    if (corpo.perfil_publico !== undefined && typeof corpo.perfil_publico !== 'boolean') {
+      return falha(res, 400, 'Informe perfil_publico como true ou false');
+    }
+    const publico = corpo.perfil_publico === undefined ? !!u.perfil_publico : corpo.perfil_publico;
+    if (!nome || nome.length > 60) return falha(res, 400, 'O nome deve ter entre 1 e 60 caracteres');
+    if (bio && bio.length > 200) return falha(res, 400, 'A bio deve ter até 200 caracteres');
+    db.prepare('UPDATE usuario SET nome = ?, bio = ?, perfil_publico = ? WHERE id = ?')
+      .run(nome, bio || null, publico ? 1 : 0, req.usuarioId);
+    res.json({ nome, bio: bio || null, perfil_publico: publico });
+  });
+
+  app.put('/me/foto', autenticar, (req, res) => {
+    const atual = db.prepare('SELECT foto FROM usuario WHERE id = ?').get(req.usuarioId);
+    try {
+      const foto = salvarFoto(pastaFotosAbs, req.body?.imagem, 'perfil', atual.foto);
+      db.prepare('UPDATE usuario SET foto = ? WHERE id = ?').run(foto, req.usuarioId);
+      res.json({ foto });
+    } catch (e) {
+      falha(res, 400, e.message);
+    }
   });
 
   // ---------- Política de localização (RF04, RN01 a RN03) ----------
@@ -183,28 +216,72 @@ export function criarApp(db, { pastaFotos = 'uploads' } = {}) {
 
     const candidatos = db
       .prepare(
-        `SELECT id, nome, lat_aprox, lng_aprox FROM usuario
+        `SELECT id, nome, lat_aprox, lng_aprox, foto, perfil_publico FROM usuario
          WHERE id <> ? AND compartilha_localizacao = 1`
       )
       .all(req.usuarioId);
 
-    const modalidadesDe = db.prepare(
-      `SELECT m.id, m.nome FROM usuario_modalidade um
-       JOIN modalidade m ON m.id = um.modalidade_id WHERE um.usuario_id = ?`
-    );
-
     const resultado = [];
     for (const c of candidatos) {
       if (existeBloqueio(req.usuarioId, c.id)) continue;
-      const mods = modalidadesDe.all(c.id);
+      const mods = modalidadesDoUsuario.all(c.id);
       if (filtro && !mods.some((m) => filtro.includes(m.id))) continue;
       const d = haversine(eu.lat_aprox, eu.lng_aprox, c.lat_aprox, c.lng_aprox);
       if (d > raio) continue;
       // Somente faixa de distância: coordenadas nunca saem do servidor.
-      resultado.push({ id: c.id, nome: c.nome, modalidades: mods, distancia: faixaDistancia(d), _d: d });
+      // Perfil privado: o filtro por modalidade se aplica, mas foto e modalidades não são exibidas.
+      resultado.push({
+        id: c.id,
+        nome: c.nome,
+        foto: c.perfil_publico ? c.foto : null,
+        modalidades: c.perfil_publico ? mods : [],
+        distancia: faixaDistancia(d),
+        _d: d,
+      });
     }
     resultado.sort((a, b) => a._d - b._d);
     res.json(resultado.map(({ _d, ...resto }) => resto));
+  });
+
+  // Ambos compartilham localização e estão a até RAIO_MAXIMO_M? Devolve a distância ou null.
+  function distanciaEntre(a, b) {
+    const [ua, ub] = [a, b].map((id) =>
+      db.prepare('SELECT compartilha_localizacao, lat_aprox, lng_aprox FROM usuario WHERE id = ?').get(id)
+    );
+    if (!ua?.compartilha_localizacao || !ub?.compartilha_localizacao) return null;
+    const d = haversine(ua.lat_aprox, ua.lng_aprox, ub.lat_aprox, ub.lng_aprox);
+    return d <= RAIO_MAXIMO_M ? d : null;
+  }
+
+  const grupoEmComum = (a, b) =>
+    !!db.prepare(
+      `SELECT 1 FROM participante_grupo p1
+       JOIN participante_grupo p2 ON p2.grupo_id = p1.grupo_id
+       JOIN grupo g ON g.id = p1.grupo_id
+       WHERE p1.usuario_id = ? AND p2.usuario_id = ? AND g.cancelado = 0`
+    ).get(a, b);
+
+  // Regra de contato (decisão 2a): sem bloqueio e (próximos ou em grupo em comum).
+  const podeConversar = (a, b) =>
+    a !== b && !existeBloqueio(a, b) && (distanciaEntre(a, b) !== null || grupoEmComum(a, b));
+
+  // Perfil de outro usuário. Privado: apenas o nome. Bloqueio em qualquer direção: 404.
+  app.get('/usuarios/:id', autenticar, (req, res) => {
+    const id = Number(req.params.id);
+    const u = db.prepare('SELECT id, nome, bio, foto, perfil_publico FROM usuario WHERE id = ?').get(id);
+    if (!u || existeBloqueio(req.usuarioId, id)) return falha(res, 404, 'Usuário não encontrado');
+    const d = distanciaEntre(req.usuarioId, id);
+    const publico = !!u.perfil_publico;
+    res.json({
+      id: u.id,
+      nome: u.nome,
+      perfil_publico: publico,
+      bio: publico ? u.bio : null,
+      foto: publico ? u.foto : null,
+      modalidades: publico ? modalidadesDoUsuario.all(id) : [],
+      distancia: d === null ? null : faixaDistancia(d),
+      pode_conversar: podeConversar(req.usuarioId, id),
+    });
   });
 
   // ---------- Grupos (RF07, RF08) ----------

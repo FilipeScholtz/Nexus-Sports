@@ -326,3 +326,70 @@ test('CT28 grupo cancelado: ninguém entra e some da lista de quem não particip
   const doMembro = (await req('GET', '/grupos', null, b.token)).corpo.find((g) => g.id === id);
   assert.equal(doMembro.cancelado, true);
 });
+
+test('CT29 perfil nasce privado; usuário edita nome, bio e visibilidade', async () => {
+  const u = await novoUsuario('Bianca');
+  assert.equal((await req('GET', '/me', null, u.token)).corpo.perfil_publico, false);
+  assert.equal((await req('PUT', '/me/perfil', { bio: 'x'.repeat(201) }, u.token)).status, 400);
+  assert.equal((await req('PUT', '/me/perfil', { perfil_publico: 'sim' }, u.token)).status, 400);
+  const ok = await req('PUT', '/me/perfil', { bio: 'Futebol aos sábados', perfil_publico: true }, u.token);
+  assert.equal(ok.status, 200);
+  const me = (await req('GET', '/me', null, u.token)).corpo;
+  assert.equal(me.bio, 'Futebol aos sábados');
+  assert.equal(me.perfil_publico, true);
+});
+
+test('CT30 foto de perfil aceita apenas JPEG', async () => {
+  const u = await novoUsuario('Caio');
+  assert.equal((await req('PUT', '/me/foto', { imagem: Buffer.from('gif').toString('base64') }, u.token)).status, 400);
+  const ok = await req('PUT', '/me/foto', { imagem: JPEG_FALSO }, u.token);
+  assert.equal(ok.status, 200);
+  assert.match(ok.corpo.foto, /^perfil-[0-9a-f]{24}\.jpg$/);
+  assert.equal((await req('GET', '/me', null, u.token)).corpo.foto, ok.corpo.foto);
+});
+
+test('CT31 perfil privado expõe apenas o nome; público expõe bio, foto e esportes', async () => {
+  const a = await novoUsuario('Davi');
+  const b = await novoUsuario('Eva');
+  await req('PUT', '/me/modalidades', { modalidades: [1] }, b.token);
+  await req('PUT', '/me/perfil', { bio: 'Corro de manhã' }, b.token);
+  await req('PUT', '/me/foto', { imagem: JPEG_FALSO }, b.token);
+  const privado = (await req('GET', `/usuarios/${b.id}`, null, a.token)).corpo;
+  assert.equal(privado.nome, 'Eva');
+  assert.equal(privado.bio, null);
+  assert.equal(privado.foto, null);
+  assert.deepEqual(privado.modalidades, []);
+  await req('PUT', '/me/perfil', { perfil_publico: true }, b.token);
+  const publico = (await req('GET', `/usuarios/${b.id}`, null, a.token)).corpo;
+  assert.equal(publico.bio, 'Corro de manhã');
+  assert.ok(publico.foto);
+  assert.equal(publico.modalidades[0].nome, 'Corrida');
+});
+
+test('CT32 perfil: bloqueio esconde o perfil e contato só com quem está próximo ou em grupo', async () => {
+  const a = await novoUsuario('Fred');
+  const b = await novoUsuario('Gil');
+  const c = await novoUsuario('Hana');
+  assert.equal((await req('GET', `/usuarios/${b.id}`, null, a.token)).corpo.pode_conversar, false);
+  for (const u of [a, b]) await req('PUT', '/me/localizacao', { consentimento: true, ...CENTRO }, u.token);
+  const perfilB = (await req('GET', `/usuarios/${b.id}`, null, a.token)).corpo;
+  assert.equal(perfilB.pode_conversar, true);
+  assert.match(perfilB.distancia, /km/);
+  const g = await req('POST', '/grupos', { nome: 'Juntos', modalidade_id: 1, local_id: 1, data_hora: '2026-12-02T08:00' }, a.token);
+  await req('POST', `/grupos/${g.corpo.id}/entrar`, null, c.token);
+  assert.equal((await req('GET', `/usuarios/${c.id}`, null, a.token)).corpo.pode_conversar, true);
+  await req('POST', '/bloqueios', { usuario_id: a.id }, b.token);
+  assert.equal((await req('GET', `/usuarios/${b.id}`, null, a.token)).status, 404);
+  assert.equal((await req('GET', `/usuarios/${a.id}`, null, b.token)).status, 404);
+});
+
+test('CT33 próximos: perfil privado não exibe esportes nem foto, mas o filtro continua valendo', async () => {
+  const a = await novoUsuario('Igor');
+  const b = await novoUsuario('Julia');
+  await req('PUT', '/me/modalidades', { modalidades: [6] }, b.token);
+  for (const u of [a, b]) await req('PUT', '/me/localizacao', { consentimento: true, ...CENTRO }, u.token);
+  const achado = (await req('GET', '/usuarios/proximos?modalidades=6', null, a.token)).corpo.find((x) => x.id === b.id);
+  assert.ok(achado, 'Julia deveria aparecer no filtro de Ciclismo');
+  assert.deepEqual(achado.modalidades, []);
+  assert.equal(achado.foto, null);
+});

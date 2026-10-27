@@ -1,10 +1,11 @@
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Modal, Pressable, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, Text, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Avatar from '../../components/Avatar';
 import FiltroEsportes, { filtroInicial, idsDoFiltro } from '../../components/FiltroEsportes';
+import ModalDenuncia from '../../components/ModalDenuncia';
 import OpcoesPraticante from '../../components/OpcoesPraticante';
 import SeletorRaio from '../../components/SeletorRaio';
 import { api } from '../../lib/api';
@@ -37,7 +38,7 @@ export default function Praticantes() {
       .finally(() => setCarregando(false));
   }, [compartilha, filtro, raioKm, favoritos.join(',')]);
 
-  // Recarrega sempre que a aba ganha foco (ex.: depois de ativar a localização).
+  // Recarrega sempre que a aba ganha foco (ex.: depois de ativar a localização ou bloquear no perfil).
   useFocusEffect(carregar);
 
   // Erros sobem para o painel, que os exibe na própria confirmação.
@@ -88,20 +89,23 @@ export default function Praticantes() {
           )
         }
         renderItem={({ item: p }) => (
-          <View
-            style={{
+          <Pressable
+            onPress={() => router.push(`/usuarios/${p.id}`)}
+            accessibilityRole="button"
+            accessibilityLabel={`Ver perfil de ${p.nome}`}
+            style={({ pressed }) => ({
               flexDirection: 'row',
               alignItems: 'center',
               gap: 12,
-              backgroundColor: cores.superficie,
+              backgroundColor: pressed ? '#FFF4EC' : cores.superficie,
               borderWidth: 1,
               borderColor: cores.borda,
               borderRadius: 10,
               padding: 12,
               marginBottom: 8,
-            }}
+            })}
           >
-            <Avatar nome={p.nome} />
+            <Avatar nome={p.nome} foto={p.foto} />
             <View style={{ flex: 1 }}>
               <Text style={{ fontSize: 16, fontWeight: '700', color: cores.texto }}>{p.nome}</Text>
               <Text style={{ fontSize: 14, color: cores.primaria, fontWeight: '600' }}>{p.distancia}</Text>
@@ -114,7 +118,7 @@ export default function Praticantes() {
             <Pressable onPress={() => setOpcoesDe(p)} hitSlop={10} accessibilityLabel={`Opções para ${p.nome}`}>
               <Ionicons name="ellipsis-vertical" size={22} color={cores.textoSuave} />
             </Pressable>
-          </View>
+          </Pressable>
         )}
       />
 
@@ -126,69 +130,5 @@ export default function Praticantes() {
       />
       <ModalDenuncia pessoa={denunciando} aoFechar={() => setDenunciando(null)} />
     </SafeAreaView>
-  );
-}
-
-// Denúncia com motivo obrigatório (RF10).
-function ModalDenuncia({ pessoa, aoFechar }) {
-  const [motivo, setMotivo] = useState('');
-  const [erro, setErro] = useState('');
-  const [enviando, setEnviando] = useState(false);
-
-  const fechar = () => {
-    setMotivo('');
-    setErro('');
-    aoFechar();
-  };
-
-  async function enviar() {
-    setErro('');
-    setEnviando(true);
-    try {
-      await api('POST', '/denuncias', { usuario_id: pessoa.id, motivo: motivo.trim() });
-      fechar();
-      Alert.alert('Denúncia registrada', 'Obrigado. Se quiser, você também pode bloquear essa pessoa.');
-    } catch (e) {
-      setErro(e.message);
-    } finally {
-      setEnviando(false);
-    }
-  }
-
-  return (
-    <Modal visible={!!pessoa} transparent animationType="fade" onRequestClose={fechar}>
-      <View style={{ flex: 1, backgroundColor: 'rgba(15,23,42,0.5)', justifyContent: 'center', padding: 24 }}>
-        <View style={{ backgroundColor: cores.superficie, borderRadius: 12, padding: 20 }}>
-          <Text style={[estilos.rotulo, { fontSize: 18 }]}>Denunciar {pessoa?.nome}</Text>
-          <Text style={{ color: cores.textoSuave, marginBottom: 12 }}>Descreva o motivo da denúncia.</Text>
-          <TextInput
-            style={[estilos.campo, { minHeight: 90, textAlignVertical: 'top' }]}
-            value={motivo}
-            onChangeText={setMotivo}
-            placeholder="Ex.: comportamento inadequado"
-            placeholderTextColor={cores.textoSuave}
-            multiline
-          />
-          {!!erro && <Text style={estilos.erro}>{erro}</Text>}
-          <View style={{ flexDirection: 'row', gap: 12 }}>
-            <Pressable onPress={fechar} style={[estilos.botaoSecundario, { flex: 1, marginTop: 0 }]}>
-              <Text style={estilos.botaoSecundarioTexto}>Cancelar</Text>
-            </Pressable>
-            <Pressable
-              onPress={enviar}
-              disabled={enviando || !motivo.trim()}
-              style={({ pressed }) => [
-                estilos.botao,
-                { flex: 1, marginTop: 0 },
-                pressed && estilos.botaoPressionado,
-                (enviando || !motivo.trim()) && estilos.botaoDesativado,
-              ]}
-            >
-              <Text style={estilos.botaoTexto}>{enviando ? 'Enviando...' : 'Enviar'}</Text>
-            </Pressable>
-          </View>
-        </View>
-      </View>
-    </Modal>
   );
 }

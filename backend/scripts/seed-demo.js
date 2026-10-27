@@ -35,10 +35,18 @@ const nomes = [
   'Fábio Nunes', 'Gabriela Reis', 'Henrique Alves', 'Isabela Costa', 'João Pedro',
   'Larissa Melo', 'Marcelo Dias', 'Natália Freitas', 'Otávio Ramos', 'Paula Martins',
 ];
+const bios = [
+  'Corro 5 km de manhã cedo, ritmo tranquilo.',
+  'Futebol aos sábados, jogo de zagueiro.',
+  'Vôlei de praia e de quadra. Bora completar o time!',
+  'Pedal no fim de semana pela orla.',
+  'Tênis nível intermediário, procuro parceiro para treinar.',
+];
 const senha = hashSenha('demo12345');
+// A cada 4 usuários, 1 mantém o perfil privado (padrão), para demonstrar a diferença.
 const insUsuario = db.prepare(
-  `INSERT INTO usuario (nome, email, senha_hash, data_nascimento, compartilha_localizacao, lat_aprox, lng_aprox)
-   VALUES (?, ?, ?, '1995-06-15', 1, ?, ?)`
+  `INSERT INTO usuario (nome, email, senha_hash, data_nascimento, compartilha_localizacao, lat_aprox, lng_aprox, bio, perfil_publico)
+   VALUES (?, ?, ?, '1995-06-15', 1, ?, ?, ?, ?)`
 );
 const insMod = db.prepare('INSERT INTO usuario_modalidade (usuario_id, modalidade_id) VALUES (?, ?)');
 const ids = nomes.map((nome, i) => {
@@ -46,7 +54,10 @@ const ids = nomes.map((nome, i) => {
     CENTRO.lat + (Math.random() * 2 - 1) * RAIO_GRAUS,
     CENTRO.lng + (Math.random() * 2 - 1) * RAIO_GRAUS
   );
-  const id = Number(insUsuario.run(nome, `demo${i + 1}@nexus.test`, senha, a.lat, a.lng).lastInsertRowid);
+  const publico = i % 4 === 3 ? 0 : 1;
+  const id = Number(
+    insUsuario.run(nome, `demo${i + 1}@nexus.test`, senha, a.lat, a.lng, bios[i % bios.length], publico).lastInsertRowid
+  );
   // 1 a 3 modalidades por usuário, garantindo todas as 6 representadas.
   const mods = new Set([1 + (i % 6), 1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)]);
   [...mods].slice(0, 1 + (i % 3)).forEach((m) => insMod.run(id, m));
