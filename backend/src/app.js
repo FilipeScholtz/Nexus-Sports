@@ -261,9 +261,22 @@ export function criarApp(db, { pastaFotos = 'uploads' } = {}) {
        WHERE p1.usuario_id = ? AND p2.usuario_id = ? AND g.cancelado = 0`
     ).get(a, b);
 
-  // Regra de contato (decisão 2a): sem bloqueio e (próximos ou em grupo em comum).
+  const conversaExiste = (a, b) =>
+    !!db.prepare(
+      `SELECT 1 FROM mensagem
+       WHERE (remetente_id = ? AND destinatario_id = ?) OR (remetente_id = ? AND destinatario_id = ?)`
+    ).get(a, b, b, a);
+
+  // Regra de contato: sem bloqueio e (próximos, em grupo em comum ou com conversa já iniciada).
   const podeConversar = (a, b) =>
-    a !== b && !existeBloqueio(a, b) && (distanciaEntre(a, b) !== null || grupoEmComum(a, b));
+    a !== b && !existeBloqueio(a, b) &&
+    (distanciaEntre(a, b) !== null || grupoEmComum(a, b) || conversaExiste(a, b));
+
+  // Dados públicos mínimos de um usuário para listas (foto só com perfil público).
+  const resumoUsuario = (id) => {
+    const u = db.prepare('SELECT id, nome, foto, perfil_publico FROM usuario WHERE id = ?').get(id);
+    return u && { id: u.id, nome: u.nome, foto: u.perfil_publico ? u.foto : null };
+  };
 
   // Perfil de outro usuário. Privado: apenas o nome. Bloqueio em qualquer direção: 404.
   app.get('/usuarios/:id', autenticar, (req, res) => {
@@ -437,6 +450,85 @@ export function criarApp(db, { pastaFotos = 'uploads' } = {}) {
     if (participa(g.id, req.usuarioId)) return falha(res, 409, 'Você já participa deste grupo');
     db.prepare('INSERT INTO participante_grupo (grupo_id, usuario_id) VALUES (?, ?)').run(g.id, req.usuarioId);
     res.status(201).json({ grupo_id: g.id });
+  });
+
+  // ---------- Mensagens privadas (RF13) ----------
+  const TAMANHO_MAXIMO_MENSAGEM = 1000;
+
+  // Conversas do usuário, da mais recente para a mais antiga; conversas com bloqueio não aparecem.
+  app.get('/conversas', autenticar, (req, res) => {
+    const eu = req.usuarioId;
+    const linhas = db
+      .prepare(
+        `SELECT CASE WHEN remetente_id = ? THEN destinatario_id ELSE remetente_id END AS contato_id,
+                MAX(id) AS ultima_id,
+                SUM(CASE WHEN destinatario_id = ? AND lida = 0 THEN 1 ELSE 0 END) AS nao_lidas
+         FROM mensagem WHERE remetente_id = ? OR destinatario_id = ?
+         GROUP BY contato_id ORDER BY ultima_id DESC`
+      )
+      .all(eu, eu, eu, eu);
+    const ultima = db.prepare('SELECT texto, remetente_id, criado_em FROM mensagem WHERE id = ?');
+    res.json(
+      linhas
+        .filter((l) => !existeBloqueio(eu, l.contato_id))
+        .map((l) => {
+          const m = ultima.get(l.ultima_id);
+          return {
+            contato: resumoUsuario(l.contato_id),
+            ultima: { texto: m.texto, minha: m.remetente_id === eu, criado_em: m.criado_em },
+            nao_lidas: l.nao_lidas,
+          };
+        })
+    );
+  });
+
+  // Total de mensagens não lidas (selo da aba), sem contar conversas bloqueadas.
+  app.get('/conversas/nao-lidas', autenticar, (req, res) => {
+    const linhas = db
+      .prepare('SELECT remetente_id, COUNT(*) AS n FROM mensagem WHERE destinatario_id = ? AND lida = 0 GROUP BY remetente_id')
+      .all(req.usuarioId);
+    const total = linhas.filter((l) => !existeBloqueio(req.usuarioId, l.remetente_id)).reduce((s, l) => s + l.n, 0);
+    res.json({ total });
+  });
+
+  // Mensagens com um contato (as últimas 200, ou só as posteriores a ?depois=<id>).
+  // Ao ler, as mensagens recebidas são marcadas como lidas.
+  app.get('/mensagens/:id', autenticar, (req, res) => {
+    const eu = req.usuarioId;
+    const outro = Number(req.params.id);
+    const contato = resumoUsuario(outro);
+    if (!contato || outro === eu || existeBloqueio(eu, outro)) return falha(res, 404, 'Conversa não encontrada');
+    const depois = Number(req.query.depois) || 0;
+    const mensagens = db
+      .prepare(
+        `SELECT * FROM (
+           SELECT id, remetente_id, texto, criado_em FROM mensagem
+           WHERE ((remetente_id = ? AND destinatario_id = ?) OR (remetente_id = ? AND destinatario_id = ?)) AND id > ?
+           ORDER BY id DESC LIMIT 200
+         ) ORDER BY id`
+      )
+      .all(eu, outro, outro, eu, depois);
+    db.prepare('UPDATE mensagem SET lida = 1 WHERE remetente_id = ? AND destinatario_id = ? AND lida = 0').run(outro, eu);
+    res.json({
+      contato,
+      pode_enviar: podeConversar(eu, outro),
+      mensagens: mensagens.map((m) => ({ id: m.id, texto: m.texto, minha: m.remetente_id === eu, criado_em: m.criado_em })),
+    });
+  });
+
+  app.post('/mensagens/:id', autenticar, (req, res) => {
+    const eu = req.usuarioId;
+    const outro = Number(req.params.id);
+    const texto = String(req.body?.texto ?? '').trim();
+    if (!texto) return falha(res, 400, 'Escreva uma mensagem');
+    if (texto.length > TAMANHO_MAXIMO_MENSAGEM) return falha(res, 400, `A mensagem deve ter até ${TAMANHO_MAXIMO_MENSAGEM} caracteres`);
+    if (!resumoUsuario(outro) || outro === eu) return falha(res, 404, 'Usuário não encontrado');
+    if (!podeConversar(eu, outro)) {
+      return falha(res, 403, 'Você só pode conversar com praticantes próximos ou de um grupo em comum');
+    }
+    const r = db.prepare('INSERT INTO mensagem (remetente_id, destinatario_id, texto) VALUES (?, ?, ?)').run(eu, outro, texto);
+    const m = db.prepare('SELECT id, texto, criado_em FROM mensagem WHERE id = ?').get(Number(r.lastInsertRowid));
+    res.status(201).json({ ...m, minha: true });
   });
 
   // ---------- Fotos ----------

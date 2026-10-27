@@ -20,6 +20,24 @@ export const dataParaISO = (d) => {
   return `${ano}-${mes}-${dia}`;
 };
 
+const doisDigitos = (n) => String(n).padStart(2, '0');
+
+// Datas do servidor vêm do SQLite em UTC: "2026-10-27 01:15:00".
+const dataDoServidor = (texto) => new Date(`${texto.replace(' ', 'T')}Z`);
+
+// Hora local da mensagem: "22:15".
+export function formatarHora(criadoEm) {
+  const d = dataDoServidor(criadoEm);
+  return `${doisDigitos(d.getHours())}:${doisDigitos(d.getMinutes())}`;
+}
+
+// Na lista de conversas: hora se for hoje, senão dia/mês ("26/10").
+export function formatarQuando(criadoEm) {
+  const d = dataDoServidor(criadoEm);
+  if (d.toDateString() === new Date().toDateString()) return formatarHora(criadoEm);
+  return `${doisDigitos(d.getDate())}/${doisDigitos(d.getMonth() + 1)}`;
+}
+
 const DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 
 // "2026-11-08T16:00" -> "sáb, 08/11 às 16:00"

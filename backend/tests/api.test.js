@@ -393,3 +393,64 @@ test('CT33 próximos: perfil privado não exibe esportes nem foto, mas o filtro 
   assert.deepEqual(achado.modalidades, []);
   assert.equal(achado.foto, null);
 });
+
+// Dois usuários próximos (ambos compartilhando localização no centro).
+async function parProximo(sufixo) {
+  const a = await novoUsuario(`Remet${sufixo}`);
+  const b = await novoUsuario(`Dest${sufixo}`);
+  for (const u of [a, b]) await req('PUT', '/me/localizacao', { consentimento: true, ...CENTRO }, u.token);
+  return { a, b };
+}
+
+test('CT34 mensagem entre próximos: enviada, listada nas conversas e marcada como lida', async () => {
+  const { a, b } = await parProximo('A');
+  const env = await req('POST', `/mensagens/${b.id}`, { texto: 'Bora jogar sábado?' }, a.token);
+  assert.equal(env.status, 201);
+  assert.equal((await req('GET', '/conversas/nao-lidas', null, b.token)).corpo.total, 1);
+  const conversa = (await req('GET', '/conversas', null, b.token)).corpo.find((c) => c.contato.id === a.id);
+  assert.equal(conversa.ultima.texto, 'Bora jogar sábado?');
+  assert.equal(conversa.ultima.minha, false);
+  assert.equal(conversa.nao_lidas, 1);
+  const lidas = await req('GET', `/mensagens/${a.id}`, null, b.token);
+  assert.equal(lidas.corpo.mensagens.length, 1);
+  assert.equal(lidas.corpo.pode_enviar, true);
+  assert.equal((await req('GET', '/conversas/nao-lidas', null, b.token)).corpo.total, 0);
+});
+
+test('CT35 regra de contato: sem proximidade nem grupo é negado; conversa iniciada continua', async () => {
+  const a = await novoUsuario('Kiko');
+  const b = await novoUsuario('Lia');
+  assert.equal((await req('POST', `/mensagens/${b.id}`, { texto: 'Oi' }, a.token)).status, 403);
+  for (const u of [a, b]) await req('PUT', '/me/localizacao', { consentimento: true, ...CENTRO }, u.token);
+  assert.equal((await req('POST', `/mensagens/${b.id}`, { texto: 'Oi' }, a.token)).status, 201);
+  await req('PUT', '/me/localizacao', { consentimento: false }, b.token);
+  assert.equal((await req('POST', `/mensagens/${a.id}`, { texto: 'Oi! Tudo bem?' }, b.token)).status, 201);
+});
+
+test('CT36 bloqueio impede mensagens nos dois sentidos e esconde a conversa', async () => {
+  const { a, b } = await parProximo('B');
+  await req('POST', `/mensagens/${b.id}`, { texto: 'Olá' }, a.token);
+  await req('POST', '/bloqueios', { usuario_id: a.id }, b.token);
+  assert.equal((await req('POST', `/mensagens/${b.id}`, { texto: 'Oi?' }, a.token)).status, 403);
+  assert.equal((await req('POST', `/mensagens/${a.id}`, { texto: 'Oi?' }, b.token)).status, 403);
+  assert.ok(!(await req('GET', '/conversas', null, b.token)).corpo.some((c) => c.contato.id === a.id));
+  assert.equal((await req('GET', `/mensagens/${a.id}`, null, b.token)).status, 404);
+  assert.equal((await req('GET', '/conversas/nao-lidas', null, b.token)).corpo.total, 0);
+});
+
+test('CT37 mensagem vazia ou longa demais é recusada', async () => {
+  const { a, b } = await parProximo('C');
+  assert.equal((await req('POST', `/mensagens/${b.id}`, { texto: '   ' }, a.token)).status, 400);
+  assert.equal((await req('POST', `/mensagens/${b.id}`, { texto: 'x'.repeat(1001) }, a.token)).status, 400);
+  assert.equal((await req('POST', `/mensagens/${a.id}`, { texto: 'eu mesmo' }, a.token)).status, 404);
+});
+
+test('CT38 busca incremental: ?depois retorna só mensagens novas, em ordem', async () => {
+  const { a, b } = await parProximo('D');
+  const m1 = await req('POST', `/mensagens/${b.id}`, { texto: 'um' }, a.token);
+  await req('POST', `/mensagens/${a.id}`, { texto: 'dois' }, b.token);
+  await req('POST', `/mensagens/${b.id}`, { texto: 'três' }, a.token);
+  const novas = (await req('GET', `/mensagens/${b.id}?depois=${m1.corpo.id}`, null, a.token)).corpo.mensagens;
+  assert.deepEqual(novas.map((m) => m.texto), ['dois', 'três']);
+  assert.deepEqual(novas.map((m) => m.minha), [false, true]);
+});

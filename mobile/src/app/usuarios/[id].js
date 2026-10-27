@@ -79,11 +79,11 @@ export default function PerfilUsuario() {
 
             {pessoa.pode_conversar ? (
               <Pressable
-                disabled
-                style={[estilos.botao, estilos.botaoDesativado, { flexDirection: 'row', justifyContent: 'center', gap: 8 }]}
+                onPress={() => router.push(`/conversa/${pessoa.id}`)}
+                style={({ pressed }) => [estilos.botao, pressed && estilos.botaoPressionado, { flexDirection: 'row', justifyContent: 'center', gap: 8 }]}
               >
                 <Ionicons name="chatbubble-ellipses-outline" size={20} color="#FFFFFF" />
-                <Text style={estilos.botaoTexto}>Enviar mensagem (em breve)</Text>
+                <Text style={estilos.botaoTexto}>Enviar mensagem</Text>
               </Pressable>
             ) : (
               <Text style={{ color: cores.textoSuave, textAlign: 'center', fontSize: 14 }}>

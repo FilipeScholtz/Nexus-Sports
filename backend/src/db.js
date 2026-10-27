@@ -77,6 +77,16 @@ export function abrirBanco(arquivo = ':memory:') {
       PRIMARY KEY (bloqueador_id, bloqueado_id)
     );
 
+    CREATE TABLE IF NOT EXISTS mensagem (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      remetente_id INTEGER NOT NULL REFERENCES usuario(id),
+      destinatario_id INTEGER NOT NULL REFERENCES usuario(id),
+      texto TEXT NOT NULL,
+      lida INTEGER NOT NULL DEFAULT 0,
+      criado_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_mensagem_par ON mensagem (remetente_id, destinatario_id);
+
     CREATE TABLE IF NOT EXISTS denuncia (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       denunciante_id INTEGER NOT NULL REFERENCES usuario(id),

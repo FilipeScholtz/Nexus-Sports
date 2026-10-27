@@ -127,6 +127,7 @@ export default function Praticantes() {
         aoFechar={() => setOpcoesDe(null)}
         aoDenunciar={setDenunciando}
         aoBloquear={bloquear}
+        aoMensagem={(p) => router.push(`/conversa/${p.id}`)}
       />
       <ModalDenuncia pessoa={denunciando} aoFechar={() => setDenunciando(null)} />
     </SafeAreaView>
