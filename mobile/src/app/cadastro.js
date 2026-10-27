@@ -4,19 +4,8 @@ import { Link, router } from 'expo-router';
 import CampoSenha from '../components/CampoSenha';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { dataParaISO, mascararData } from '../lib/formato';
 import { cores, estilos } from '../lib/tema';
-
-// "15/06/1995" -> "1995-06-15" (formato esperado pela API)
-const paraISO = (d) => {
-  const [dia, mes, ano] = d.split('/');
-  return `${ano}-${mes}-${dia}`;
-};
-
-// Insere as barras enquanto o usuário digita: "15061995" -> "15/06/1995"
-const mascararData = (texto) => {
-  const n = texto.replace(/\D/g, '').slice(0, 8);
-  return [n.slice(0, 2), n.slice(2, 4), n.slice(4, 8)].filter(Boolean).join('/');
-};
 
 export default function Cadastro() {
   const { entrar } = useAuth();
@@ -38,7 +27,7 @@ export default function Cadastro() {
         nome: nome.trim(),
         email: email.trim(),
         senha,
-        data_nascimento: paraISO(nascimento),
+        data_nascimento: dataParaISO(nascimento),
       });
       await entrar(email.trim(), senha);
       router.replace('/');

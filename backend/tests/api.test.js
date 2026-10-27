@@ -234,3 +234,15 @@ test('CT21 próximos com lista de modalidades retorna quem tem ao menos uma em c
   assert.ok(ids.includes(c.id));
   assert.ok(!ids.includes(d.id));
 });
+
+test('CT22 lista de grupos filtrada por lista de modalidades', async () => {
+  const a = await novoUsuario('Alice');
+  const tenis = await req('POST', '/grupos', { nome: 'Tênis', modalidade_id: 4, local_id: 3, data_hora: '2026-11-01T09:00' }, a.token);
+  const ciclismo = await req('POST', '/grupos', { nome: 'Pedal', modalidade_id: 6, local_id: 2, data_hora: '2026-11-01T10:00' }, a.token);
+  const r = await req('GET', '/grupos?modalidades=4,1', null, a.token);
+  assert.equal(r.status, 200);
+  const ids = r.corpo.map((g) => g.id);
+  assert.ok(ids.includes(tenis.corpo.id));
+  assert.ok(!ids.includes(ciclismo.corpo.id));
+  assert.ok(r.corpo.every((g) => ['Tênis', 'Corrida'].includes(g.modalidade)));
+});

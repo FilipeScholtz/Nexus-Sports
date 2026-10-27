@@ -219,7 +219,7 @@ export function criarApp(db) {
   });
 
   app.get('/grupos', autenticar, (req, res) => {
-    const modalidadeId = req.query.modalidade_id ? Number(req.query.modalidade_id) : null;
+    const filtro = listaIds(req.query.modalidades) ?? listaIds(req.query.modalidade_id);
     const linhas = db
       .prepare(
         `SELECT g.id, g.nome, g.data_hora, g.criador_id, m.nome AS modalidade, l.nome AS local,
@@ -229,10 +229,10 @@ export function criarApp(db) {
          FROM grupo g
          JOIN modalidade m ON m.id = g.modalidade_id
          JOIN local_esportivo l ON l.id = g.local_id
-         ${modalidadeId ? 'WHERE g.modalidade_id = ?' : ''}
+         ${filtro ? `WHERE g.modalidade_id IN (${filtro.map(() => '?').join(',') || 'NULL'})` : ''}
          ORDER BY g.data_hora`
       )
-      .all(req.usuarioId, ...(modalidadeId ? [modalidadeId] : []));
+      .all(req.usuarioId, ...(filtro || []));
     res.json(
       linhas
         .filter((g) => !existeBloqueio(req.usuarioId, g.criador_id))

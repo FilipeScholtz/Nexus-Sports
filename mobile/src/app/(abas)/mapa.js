@@ -1,16 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, Text, View } from 'react-native';
 import MapView, { Marker } from 'react-native-maps';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import FiltroEsportes, { filtroInicial, idsDoFiltro } from '../../components/FiltroEsportes';
+import SeletorRaio from '../../components/SeletorRaio';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { IconeEsporte } from '../../lib/esportes';
+import { formatarDistancia } from '../../lib/formato';
 import { CENTRO_PADRAO, obterPosicao } from '../../lib/localizacao';
 import { cores, estilos } from '../../lib/tema';
-
-const RAIOS_KM = [2, 5, 10, 20];
-
-const formatarDistancia = (m) => (m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`);
 
 // Mapa e lista de espaços esportivos por raio e esporte (RF05, RF11).
 export default function Mapa() {
@@ -20,8 +19,7 @@ export default function Mapa() {
   const compartilha = usuario.compartilha_localizacao;
 
   const [centro, setCentro] = useState(null);
-  const [modalidades, setModalidades] = useState([]);
-  const [filtro, setFiltro] = useState(favoritos.length ? 'meus' : 'todos');
+  const [filtro, setFiltro] = useState(filtroInicial(favoritos));
   const [raioKm, setRaioKm] = useState(5);
   const [locais, setLocais] = useState([]);
   const [carregando, setCarregando] = useState(true);
@@ -33,12 +31,11 @@ export default function Mapa() {
       const pos = compartilha ? await obterPosicao().catch(() => null) : null;
       setCentro(pos || CENTRO_PADRAO);
     })();
-    api('GET', '/modalidades').then(setModalidades).catch(() => {});
   }, [compartilha]);
 
   useEffect(() => {
     if (!centro) return;
-    const ids = filtro === 'meus' ? favoritos : filtro === 'todos' ? [] : [filtro];
+    const ids = idsDoFiltro(filtro, favoritos);
     const params = `lat=${centro.lat}&lng=${centro.lng}&raio_m=${raioKm * 1000}` +
       (ids.length ? `&modalidades=${ids.join(',')}` : '');
     setCarregando(true);
@@ -55,32 +52,10 @@ export default function Mapa() {
       500
     );
 
-  const Chip = ({ ativo, onPress, children }) => (
-    <Pressable onPress={onPress} style={[estilos.chip, ativo && estilos.chipAtivo]}>{children}</Pressable>
-  );
-
   return (
     <SafeAreaView style={estilos.telaTopo} edges={['top']}>
       <Text style={estilos.cabecalho}>Espaços esportivos</Text>
-
-      <View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 8 }}>
-          {favoritos.length > 0 && (
-            <Chip ativo={filtro === 'meus'} onPress={() => setFiltro('meus')}>
-              <Text style={[estilos.chipTexto, filtro === 'meus' && estilos.chipTextoAtivo]}>Meus esportes</Text>
-            </Chip>
-          )}
-          <Chip ativo={filtro === 'todos'} onPress={() => setFiltro('todos')}>
-            <Text style={[estilos.chipTexto, filtro === 'todos' && estilos.chipTextoAtivo]}>Todos</Text>
-          </Chip>
-          {modalidades.map((m) => (
-            <Chip key={m.id} ativo={filtro === m.id} onPress={() => setFiltro(m.id)}>
-              <IconeEsporte nome={m.nome} size={16} color={filtro === m.id ? '#FFFFFF' : cores.textoSuave} />
-              <Text style={[estilos.chipTexto, filtro === m.id && estilos.chipTextoAtivo]}>{m.nome}</Text>
-            </Chip>
-          ))}
-        </ScrollView>
-      </View>
+      <FiltroEsportes filtro={filtro} onChange={setFiltro} favoritos={favoritos} />
 
       {!compartilha && (
         <Text style={{ marginHorizontal: 16, marginBottom: 8, padding: 10, borderRadius: 8, backgroundColor: '#FFF4EC', color: cores.texto, fontSize: 13 }}>
@@ -112,14 +87,7 @@ export default function Mapa() {
         )}
       </View>
 
-      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 10 }}>
-        <Text style={[estilos.chipTexto, { marginRight: 8 }]}>Raio:</Text>
-        {RAIOS_KM.map((r) => (
-          <Chip key={r} ativo={raioKm === r} onPress={() => setRaioKm(r)}>
-            <Text style={[estilos.chipTexto, raioKm === r && estilos.chipTextoAtivo]}>{r} km</Text>
-          </Chip>
-        ))}
-      </View>
+      <SeletorRaio raioKm={raioKm} onChange={setRaioKm} />
 
       {!!erro && <Text style={[estilos.erro, { marginHorizontal: 16 }]}>{erro}</Text>}
 
