@@ -559,6 +559,24 @@ test('CT45 código de recuperação expirado é recusado', async () => {
   assert.equal(await login('olga@teste.com', 'senha1234'), 200);
 });
 
+test('CT47 catálogo: 8 modalidades e locais de skate e beach tennis; reexecutar não duplica', async () => {
+  const u = await novoUsuario('Quim');
+  const nomes = (await req('GET', '/modalidades', null, u.token)).corpo.map((m) => m.nome);
+  assert.equal(nomes.length, 8);
+  assert.ok(nomes.includes('Skate') && nomes.includes('Beach Tennis'));
+  const id = (nome) => db.prepare('SELECT id FROM modalidade WHERE nome = ?').get(nome).id;
+  const locaisDe = async (modalidade) =>
+    (await req('GET', `/locais?lat=${CENTRO.lat}&lng=${CENTRO.lng}&raio_m=20000&modalidades=${id(modalidade)}`, null, u.token))
+      .corpo.map((l) => l.nome);
+  const skate = await locaisDe('Skate');
+  assert.ok(['IAPI Skate Park', 'Parque Marinha do Brasil', 'Orla do Guaíba'].every((n) => skate.includes(n)));
+  assert.ok((await locaisDe('Beach Tennis')).includes('Parque Germânia'));
+  const contar = () => db.prepare('SELECT COUNT(*) AS n FROM local_esportivo').get().n;
+  const antes = contar();
+  popularBase(db);
+  assert.equal(contar(), antes);
+});
+
 test('CT46 após 5 tentativas erradas, nem o código correto é aceito', async () => {
   await novoUsuario('Pietra');
   const codigo = await pedirCodigo('pietra@teste.com');

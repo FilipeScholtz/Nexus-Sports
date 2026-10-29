@@ -1,7 +1,7 @@
-// Popula o banco com dados de demonstração para o uso do app e o teste de usabilidade.
+// Popula o banco com praticantes e grupos de demonstração (os locais vêm do catálogo em db.js).
 // Uso: node scripts/seed-demo.js   (centro opcional via DEMO_LAT e DEMO_LNG)
 // Senha de todos os usuários de demonstração: demo12345
-import { abrirBanco, inserirLocal, popularBase } from '../src/db.js';
+import { abrirBanco, MODALIDADES, popularBase } from '../src/db.js';
 import { hashSenha } from '../src/app.js';
 import { aproximarCoordenada } from '../src/geo.js';
 
@@ -19,16 +19,9 @@ if (db.prepare("SELECT 1 FROM usuario WHERE email = 'demo1@nexus.test'").get()) 
   process.exit(0);
 }
 
-const locais = [
-  ['Parque Germânia', -30.0267, -51.1621, 'Pista de caminhada e quadras poliesportivas',
-    ['Corrida', 'Futebol', 'Basquete']],
-  ['Jardim Botânico', -30.0507, -51.1766, 'Trilhas para caminhada e corrida leve', ['Corrida']],
-  ['Usina do Gasômetro', -30.0339, -51.2414, 'Orla com espaço para corrida e ciclismo', ['Corrida', 'Ciclismo']],
-  ['Parque Marechal Mascarenhas de Moraes', -30.0071, -51.1458, 'Quadras e campo de futebol', ['Futebol', 'Vôlei']],
-  ['Praça da Encol', -30.0327, -51.1848, 'Quadras de vôlei de areia e basquete', ['Vôlei', 'Basquete']],
-  ['Parque Ararigboia', -30.0577, -51.2049, 'Pista de caminhada e quadras', ['Corrida', 'Tênis']],
-];
-locais.forEach((l) => inserirLocal(db, ...l));
+const idLocal = (nome) => db.prepare('SELECT id FROM local_esportivo WHERE nome = ?').get(nome).id;
+const idModalidade = (nome) => db.prepare('SELECT id FROM modalidade WHERE nome = ?').get(nome).id;
+const idsModalidades = MODALIDADES.map(idModalidade);
 
 const nomes = [
   'Ana Souza', 'Bruno Lima', 'Carla Mendes', 'Diego Rocha', 'Elisa Prado',
@@ -58,16 +51,19 @@ const ids = nomes.map((nome, i) => {
   const id = Number(
     insUsuario.run(nome, `demo${i + 1}@nexus.test`, senha, a.lat, a.lng, bios[i % bios.length], publico).lastInsertRowid
   );
-  // 1 a 3 modalidades por usuário, garantindo todas as 6 representadas.
-  const mods = new Set([1 + (i % 6), 1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)]);
+  // 1 a 3 modalidades por usuário, garantindo todas representadas.
+  const sortear = () => idsModalidades[Math.floor(Math.random() * idsModalidades.length)];
+  const mods = new Set([idsModalidades[i % idsModalidades.length], sortear(), sortear()]);
   [...mods].slice(0, 1 + (i % 3)).forEach((m) => insMod.run(id, m));
   return id;
 });
 
 const grupos = [
-  ['Corrida na Redenção', 1, 1, ids[0], '2026-11-07T07:00'],
-  ['Futebol de sábado', 2, 3, ids[1], '2026-11-08T16:00'],
-  ['Vôlei na Encol', 3, 9, ids[2], '2026-11-10T18:30'],
+  ['Corrida na Redenção', idModalidade('Corrida'), idLocal('Parque Farroupilha (Redenção)'), ids[0], '2026-11-07T07:00'],
+  ['Futebol de sábado', idModalidade('Futebol'), idLocal('Parque Marinha do Brasil'), ids[1], '2026-11-08T16:00'],
+  ['Vôlei na Encol', idModalidade('Vôlei'), idLocal('Praça da Encol'), ids[2], '2026-11-10T18:30'],
+  ['Session no IAPI', idModalidade('Skate'), idLocal('IAPI Skate Park'), ids[4], '2026-11-09T15:00'],
+  ['Beach tennis no Germânia', idModalidade('Beach Tennis'), idLocal('Parque Germânia'), ids[5], '2026-11-11T19:00'],
 ];
 const insGrupo = db.prepare(
   'INSERT INTO grupo (nome, modalidade_id, local_id, criador_id, data_hora) VALUES (?, ?, ?, ?, ?)'
@@ -76,8 +72,8 @@ const insPart = db.prepare('INSERT INTO participante_grupo (grupo_id, usuario_id
 grupos.forEach((g, i) => {
   const gid = Number(insGrupo.run(...g).lastInsertRowid);
   insPart.run(gid, g[3]);
-  insPart.run(gid, ids[3 + i]);
+  insPart.run(gid, ids[6 + i]);
 });
 
-console.log(`Demonstração criada: ${locais.length} locais, ${ids.length} praticantes e ${grupos.length} grupos.`);
+console.log(`Demonstração criada: ${ids.length} praticantes e ${grupos.length} grupos.`);
 console.log(`Centro: ${CENTRO.lat}, ${CENTRO.lng} | Login: demo1@nexus.test ... demo15@nexus.test / demo12345`);

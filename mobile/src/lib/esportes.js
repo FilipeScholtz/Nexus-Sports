@@ -8,6 +8,8 @@ const ICONES = {
   'Tênis': 'tennis',
   Basquete: 'basketball',
   Ciclismo: 'bike',
+  Skate: 'skateboarding',
+  'Beach Tennis': 'racquetball',
 };
 
 export function IconeEsporte({ nome, size = 24, color }) {

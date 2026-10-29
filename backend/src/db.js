@@ -133,35 +133,54 @@ export function abrirBanco(arquivo = ':memory:') {
   return db;
 }
 
-// Dados iniciais: modalidades e locais de exemplo em Porto Alegre (coordenadas aproximadas).
+export const MODALIDADES = ['Corrida', 'Futebol', 'Vôlei', 'Tênis', 'Basquete', 'Ciclismo', 'Skate', 'Beach Tennis'];
+
+// Catálogo de espaços esportivos públicos de Porto Alegre (coordenadas aproximadas).
+// Skate e beach tennis conforme notícias da Prefeitura e do Central do Skate (out/2026).
+export const LOCAIS = [
+  ['Parque Farroupilha (Redenção)', -30.0346, -51.2177, 'Parque urbano com pista de corrida e quadras',
+    ['Corrida', 'Futebol', 'Vôlei', 'Basquete']],
+  ['Orla do Guaíba', -30.0453, -51.2336,
+    'Calçadão para corrida e ciclismo; no Trecho 3, pista de skate e quadras de areia',
+    ['Corrida', 'Ciclismo', 'Skate', 'Beach Tennis']],
+  ['Parque Marinha do Brasil', -30.0511, -51.2262, 'Pista de corrida, quadras, ciclovia e pista de skate',
+    ['Corrida', 'Futebol', 'Tênis', 'Ciclismo', 'Skate']],
+  ['Parque Moinhos de Vento (Parcão)', -30.0261, -51.2023,
+    'Pista de caminhada e quadras de beach tennis (agendamento pelo 156+POA)', ['Corrida', 'Beach Tennis']],
+  ['Parque Germânia', -30.0267, -51.1621, 'Pista de caminhada, quadras poliesportivas e de beach tennis',
+    ['Corrida', 'Futebol', 'Basquete', 'Beach Tennis','Tênis']],
+  ['Jardim Botânico', -30.0507, -51.1766, 'Trilhas para caminhada e corrida leve', ['Corrida']],
+  ['Usina do Gasômetro', -30.0339, -51.2414, 'Orla com espaço para corrida e ciclismo', ['Corrida', 'Ciclismo']],
+  ['Parque Marechal Mascarenhas de Moraes', -30.0071, -51.1458, 'Quadras, campo de futebol e quadras de beach tennis',
+    ['Futebol', 'Vôlei', 'Beach Tennis']],
+  ['Praça da Encol', -30.0327, -51.1848, 'Quadras de vôlei de areia e basquete', ['Vôlei', 'Basquete']],
+  ['Parque Ararigboia', -30.0577, -51.2049, 'Pista de caminhada, quadras e quadra de beach tennis',
+    ['Corrida', 'Tênis', 'Beach Tennis']],
+  ['IAPI Skate Park', -30.0178, -51.1798, 'Pista pública de skate na Praça Frederico Arnaldo Ballvé', ['Skate']],
+];
+
+// Garante modalidades e locais do catálogo. Pode rodar a cada início do servidor:
+// cria o que falta (pelo nome), atualiza dados do local e completa as modalidades associadas.
 export function popularBase(db) {
-  const modalidades = ['Corrida', 'Futebol', 'Vôlei', 'Tênis', 'Basquete', 'Ciclismo'];
   const insMod = db.prepare('INSERT OR IGNORE INTO modalidade (nome) VALUES (?)');
-  modalidades.forEach((m) => insMod.run(m));
+  MODALIDADES.forEach((m) => insMod.run(m));
 
-  const locais = [
-    ['Parque Farroupilha (Redenção)', -30.0346, -51.2177, 'Parque urbano com pista de corrida e quadras',
-      ['Corrida', 'Futebol', 'Vôlei', 'Basquete']],
-    ['Orla do Guaíba', -30.0453, -51.2336, 'Calçadão para corrida e ciclismo', ['Corrida', 'Ciclismo']],
-    ['Parque Marinha do Brasil', -30.0511, -51.2262, 'Pista de corrida, quadras e ciclovia',
-      ['Corrida', 'Futebol', 'Tênis', 'Ciclismo']],
-    ['Parque Moinhos de Vento (Parcão)', -30.0261, -51.2023, 'Pista de caminhada e áreas abertas', ['Corrida']],
-  ];
-  if (db.prepare('SELECT COUNT(*) AS n FROM local_esportivo').get().n === 0) {
-    locais.forEach((l) => inserirLocal(db, ...l));
-  }
-}
-
-// Insere um local esportivo e associa as modalidades que ele comporta (pelo nome).
-export function inserirLocal(db, nome, latitude, longitude, descricao, modalidades = []) {
-  const id = Number(
-    db.prepare('INSERT INTO local_esportivo (nome, latitude, longitude, descricao) VALUES (?, ?, ?, ?)')
-      .run(nome, latitude, longitude, descricao).lastInsertRowid
-  );
-  const ins = db.prepare(
-    `INSERT INTO local_modalidade (local_id, modalidade_id)
+  const buscar = db.prepare('SELECT id FROM local_esportivo WHERE nome = ?');
+  const atualizar = db.prepare('UPDATE local_esportivo SET latitude = ?, longitude = ?, descricao = ? WHERE id = ?');
+  const inserir = db.prepare('INSERT INTO local_esportivo (nome, latitude, longitude, descricao) VALUES (?, ?, ?, ?)');
+  const associar = db.prepare(
+    `INSERT OR IGNORE INTO local_modalidade (local_id, modalidade_id)
      SELECT ?, id FROM modalidade WHERE nome = ?`
   );
-  modalidades.forEach((m) => ins.run(id, m));
-  return id;
+  for (const [nome, latitude, longitude, descricao, modalidades] of LOCAIS) {
+    const existente = buscar.get(nome);
+    let id;
+    if (existente) {
+      id = existente.id;
+      atualizar.run(latitude, longitude, descricao, id);
+    } else {
+      id = Number(inserir.run(nome, latitude, longitude, descricao).lastInsertRowid);
+    }
+    modalidades.forEach((m) => associar.run(id, m));
+  }
 }
