@@ -4,6 +4,7 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Avatar from '../../components/Avatar';
+import ComoChegar from '../../components/ComoChegar';
 import Confirmacao from '../../components/Confirmacao';
 import PainelInferior from '../../components/PainelInferior';
 import { api, fonteFoto } from '../../lib/api';
@@ -24,6 +25,7 @@ export default function DetalheGrupo() {
   const [ocupado, setOcupado] = useState(false);
   const [confirmacao, setConfirmacao] = useState(null);
   const [editando, setEditando] = useState(false);
+  const [rotaAberta, setRotaAberta] = useState(false);
 
   const carregar = useCallback(() => {
     api('GET', `/grupos/${id}`).then(setGrupo).catch((e) => setErro(e.message));
@@ -97,6 +99,16 @@ export default function DetalheGrupo() {
         <View style={{ gap: 6, marginBottom: 16 }}>
           <Linha icone={<IconeEsporte nome={grupo.modalidade.nome} size={16} color={cores.textoSuave} />} texto={grupo.modalidade.nome} />
           <Linha icone={<Ionicons name="location-outline" size={16} color={cores.textoSuave} />} texto={grupo.local.nome} />
+          <Pressable
+            onPress={() => setRotaAberta(true)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={`Como chegar a ${grupo.local.nome}`}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginLeft: 24 }}
+          >
+            <Ionicons name="navigate-outline" size={16} color={cores.primaria} />
+            <Text style={{ color: cores.primaria, fontWeight: '700' }}>Como chegar</Text>
+          </Pressable>
           <Linha icone={<Ionicons name="time-outline" size={16} color={cores.textoSuave} />} texto={formatarDataHora(grupo.data_hora)} />
         </View>
 
@@ -222,6 +234,7 @@ export default function DetalheGrupo() {
       </ScrollView>
 
       <Confirmacao pedido={confirmacao} aoFechar={() => setConfirmacao(null)} />
+      <ComoChegar local={rotaAberta ? grupo.local : null} aoFechar={() => setRotaAberta(false)} />
       <EditarGrupo
         grupo={editando ? grupo : null}
         aoFechar={() => setEditando(false)}

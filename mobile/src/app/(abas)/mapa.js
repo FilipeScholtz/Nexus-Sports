@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, Text, View } from 'react-native';
-import MapView, { Marker } from 'react-native-maps';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import ComoChegar from '../../components/ComoChegar';
 import FiltroEsportes, { filtroInicial, idsDoFiltro } from '../../components/FiltroEsportes';
+import MapaGoogle from '../../components/MapaGoogle';
 import SeletorRaio from '../../components/SeletorRaio';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
@@ -19,16 +21,19 @@ export default function Mapa() {
   const compartilha = usuario.compartilha_localizacao;
 
   const [centro, setCentro] = useState(null);
+  const [minhaPosicao, setMinhaPosicao] = useState(null);
   const [filtro, setFiltro] = useState(filtroInicial(favoritos));
   const [raioKm, setRaioKm] = useState(5);
   const [locais, setLocais] = useState([]);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState('');
+  const [rotaPara, setRotaPara] = useState(null);
 
-  // Com consentimento usa a posição do celular; sem ele, o centro padrão.
+  // Com consentimento usa a posição do celular (só exibida no mapa, nunca enviada); sem ele, o centro padrão.
   useEffect(() => {
     (async () => {
       const pos = compartilha ? await obterPosicao().catch(() => null) : null;
+      setMinhaPosicao(pos);
       setCentro(pos || CENTRO_PADRAO);
     })();
   }, [compartilha]);
@@ -46,11 +51,15 @@ export default function Mapa() {
       .finally(() => setCarregando(false));
   }, [centro, filtro, raioKm, favoritos.join(',')]);
 
-  const focar = (l) =>
-    mapa.current?.animateToRegion(
-      { latitude: l.latitude, longitude: l.longitude, latitudeDelta: 0.012, longitudeDelta: 0.012 },
-      500
-    );
+  const focar = (l) => mapa.current?.focar(l);
+
+  // Toque no marcador: centraliza e oferece a rota.
+  const aoTocarMarcador = (id) => {
+    const l = locais.find((x) => x.id === id);
+    if (!l) return;
+    focar(l);
+    setRotaPara(l);
+  };
 
   return (
     <SafeAreaView style={estilos.telaTopo} edges={['top']}>
@@ -65,23 +74,14 @@ export default function Mapa() {
 
       <View style={{ height: '40%' }}>
         {centro ? (
-          <MapView
+          <MapaGoogle
             key={`${centro.lat},${centro.lng}`}
             ref={mapa}
-            style={{ flex: 1 }}
-            showsUserLocation={compartilha}
-            initialRegion={{ latitude: centro.lat, longitude: centro.lng, latitudeDelta: 0.08, longitudeDelta: 0.08 }}
-          >
-            {locais.map((l) => (
-              <Marker
-                key={l.id}
-                coordinate={{ latitude: l.latitude, longitude: l.longitude }}
-                title={l.nome}
-                description={formatarDistancia(l.distancia_m)}
-                pinColor="orange"
-              />
-            ))}
-          </MapView>
+            centro={centro}
+            minhaPosicao={minhaPosicao}
+            locais={locais}
+            aoTocarLocal={aoTocarMarcador}
+          />
         ) : (
           <ActivityIndicator style={{ flex: 1 }} color={cores.primaria} />
         )}
@@ -121,14 +121,26 @@ export default function Mapa() {
             </View>
             {index === 0 && <Text style={{ fontSize: 12, color: cores.primaria, fontWeight: '600' }}>Mais próximo</Text>}
             {!!l.descricao && <Text style={{ fontSize: 14, color: cores.textoSuave, marginTop: 2 }}>{l.descricao}</Text>}
-            <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 6 }}>
               {l.modalidades.map((m) => (
                 <IconeEsporte key={m.id} nome={m.nome} size={20} color={cores.textoSuave} />
               ))}
+              <Pressable
+                onPress={() => setRotaPara(l)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={`Como chegar a ${l.nome}`}
+                style={{ marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 4 }}
+              >
+                <Ionicons name="navigate-outline" size={18} color={cores.primaria} />
+                <Text style={{ color: cores.primaria, fontWeight: '700' }}>Como chegar</Text>
+              </Pressable>
             </View>
           </Pressable>
         )}
       />
+
+      <ComoChegar local={rotaPara} aoFechar={() => setRotaPara(null)} />
     </SafeAreaView>
   );
 }
