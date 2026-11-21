@@ -1,136 +1,189 @@
-import { DatabaseSync } from 'node:sqlite';
+import mysql from 'mysql2/promise';
 
-// Banco do protótipo: SQLite (o alvo de produção previsto é MySQL, com o mesmo modelo).
-export function abrirBanco(arquivo = ':memory:') {
-  const db = new DatabaseSync(arquivo);
-  db.exec(`
-    PRAGMA foreign_keys = ON;
-
-    CREATE TABLE IF NOT EXISTS usuario (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      nome TEXT NOT NULL,
-      email TEXT NOT NULL UNIQUE,
-      senha_hash TEXT NOT NULL,
-      data_nascimento TEXT NOT NULL,
-      compartilha_localizacao INTEGER NOT NULL DEFAULT 0,
-      lat_aprox REAL,
-      lng_aprox REAL,
-      bio TEXT,
-      foto TEXT,
-      perfil_publico INTEGER NOT NULL DEFAULT 0,
-      criado_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-
-    CREATE TABLE IF NOT EXISTS modalidade (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      nome TEXT NOT NULL UNIQUE
-    );
-
-    CREATE TABLE IF NOT EXISTS usuario_modalidade (
-      usuario_id INTEGER NOT NULL REFERENCES usuario(id),
-      modalidade_id INTEGER NOT NULL REFERENCES modalidade(id),
-      PRIMARY KEY (usuario_id, modalidade_id)
-    );
-
-    CREATE TABLE IF NOT EXISTS local_esportivo (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      nome TEXT NOT NULL,
-      latitude REAL NOT NULL,
-      longitude REAL NOT NULL,
-      descricao TEXT
-    );
-
-    CREATE TABLE IF NOT EXISTS local_modalidade (
-      local_id INTEGER NOT NULL REFERENCES local_esportivo(id),
-      modalidade_id INTEGER NOT NULL REFERENCES modalidade(id),
-      PRIMARY KEY (local_id, modalidade_id)
-    );
-
-    CREATE TABLE IF NOT EXISTS grupo (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      nome TEXT NOT NULL,
-      modalidade_id INTEGER NOT NULL REFERENCES modalidade(id),
-      local_id INTEGER NOT NULL REFERENCES local_esportivo(id),
-      criador_id INTEGER NOT NULL REFERENCES usuario(id),
-      data_hora TEXT NOT NULL,
-      descricao TEXT,
-      foto TEXT,
-      cancelado INTEGER NOT NULL DEFAULT 0
-    );
-
-    -- Quem foi removido pelo organizador não pode voltar a entrar.
-    CREATE TABLE IF NOT EXISTS grupo_removido (
-      grupo_id INTEGER NOT NULL REFERENCES grupo(id),
-      usuario_id INTEGER NOT NULL REFERENCES usuario(id),
-      PRIMARY KEY (grupo_id, usuario_id)
-    );
-
-    CREATE TABLE IF NOT EXISTS participante_grupo (
-      grupo_id INTEGER NOT NULL REFERENCES grupo(id),
-      usuario_id INTEGER NOT NULL REFERENCES usuario(id),
-      PRIMARY KEY (grupo_id, usuario_id)
-    );
-
-    CREATE TABLE IF NOT EXISTS bloqueio (
-      bloqueador_id INTEGER NOT NULL REFERENCES usuario(id),
-      bloqueado_id INTEGER NOT NULL REFERENCES usuario(id),
-      PRIMARY KEY (bloqueador_id, bloqueado_id)
-    );
-
-    CREATE TABLE IF NOT EXISTS mensagem (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      remetente_id INTEGER NOT NULL REFERENCES usuario(id),
-      destinatario_id INTEGER NOT NULL REFERENCES usuario(id),
-      texto TEXT NOT NULL,
-      lida INTEGER NOT NULL DEFAULT 0,
-      criado_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-    CREATE INDEX IF NOT EXISTS idx_mensagem_par ON mensagem (remetente_id, destinatario_id);
-
-    CREATE TABLE IF NOT EXISTS mensagem_grupo (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      grupo_id INTEGER NOT NULL REFERENCES grupo(id),
-      remetente_id INTEGER NOT NULL REFERENCES usuario(id),
-      texto TEXT NOT NULL,
-      criado_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-    CREATE INDEX IF NOT EXISTS idx_mensagem_grupo ON mensagem_grupo (grupo_id, id);
-
-    -- Por participante: a partir de qual mensagem enxerga o chat (quem entra depois não vê o
-    -- histórico anterior) e até qual já leu. Sem linha = vê tudo e não leu nada.
-    CREATE TABLE IF NOT EXISTS chat_grupo_membro (
-      grupo_id INTEGER NOT NULL REFERENCES grupo(id),
-      usuario_id INTEGER NOT NULL REFERENCES usuario(id),
-      desde_id INTEGER NOT NULL DEFAULT 0,
-      lida_id INTEGER NOT NULL DEFAULT 0,
-      PRIMARY KEY (grupo_id, usuario_id)
-    );
-
-    -- Versão das sessões: trocar ou redefinir a senha incrementa e invalida tokens antigos.
-    CREATE TABLE IF NOT EXISTS sessao_versao (
-      usuario_id INTEGER PRIMARY KEY REFERENCES usuario(id),
-      versao INTEGER NOT NULL DEFAULT 0
-    );
-
-    -- Códigos de recuperação de senha (guardados com hash, válidos por 15 minutos).
-    CREATE TABLE IF NOT EXISTS recuperacao_senha (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      usuario_id INTEGER NOT NULL REFERENCES usuario(id),
-      codigo_hash TEXT NOT NULL,
-      expira_em INTEGER NOT NULL,
-      tentativas INTEGER NOT NULL DEFAULT 0,
-      usado INTEGER NOT NULL DEFAULT 0
-    );
-
-    CREATE TABLE IF NOT EXISTS denuncia (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      denunciante_id INTEGER NOT NULL REFERENCES usuario(id),
-      denunciado_id INTEGER NOT NULL REFERENCES usuario(id),
-      motivo TEXT NOT NULL,
-      criado_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-  `);
+// Banco MySQL (local no desenvolvimento, Aiven na homologação), configurado por URL:
+// mysql://usuario:senha@host:porta/banco. Com MYSQL_CA (certificado em texto), a conexão usa SSL.
+export async function abrirBanco(url = process.env.DATABASE_URL, { ca = process.env.MYSQL_CA } = {}) {
+  if (!url) throw new Error('Defina DATABASE_URL (ex.: mysql://nexus:senha@localhost:3306/nexus_dev)');
+  const endereco = new URL(url);
+  endereco.searchParams.delete('ssl-mode'); // parâmetro da Aiven que o driver não reconhece
+  const pool = mysql.createPool({
+    uri: endereco.toString(),
+    connectionLimit: 5,
+    dateStrings: true, // DATETIME volta como texto "AAAA-MM-DD HH:MM:SS", no mesmo formato de antes
+    decimalNumbers: true, // DECIMAL (coordenadas, somas) volta como número
+    ssl: ca ? { ca, rejectUnauthorized: true } : undefined,
+  });
+  // Datas sempre em UTC, independentemente do fuso do servidor do banco.
+  pool.pool.on('connection', (conexao) => conexao.query("SET time_zone = '+00:00'"));
+  const db = envolver(pool);
+  await criarEsquema(db);
   return db;
+}
+
+// Interface mínima usada pelas rotas: todas as consultas são assíncronas.
+function envolver(pool) {
+  return {
+    async all(sql, params = []) {
+      const [linhas] = await pool.query(sql, params);
+      return linhas;
+    },
+    async get(sql, params = []) {
+      return (await this.all(sql, params))[0];
+    },
+    async run(sql, params = []) {
+      const [r] = await pool.query(sql, params);
+      return { id: r.insertId, alteradas: r.affectedRows };
+    },
+    // Apaga todas as tabelas. Só permitido em bancos cujo nome contém "teste" (testes e benchmark).
+    async apagarTudo() {
+      const { banco } = await this.get('SELECT DATABASE() AS banco');
+      if (!/teste/i.test(banco)) throw new Error(`Recusado: o banco "${banco}" não é de teste`);
+      const conexao = await pool.getConnection();
+      try {
+        await conexao.query('SET FOREIGN_KEY_CHECKS = 0');
+        for (const tabela of TABELAS.map((t) => t.nome).reverse()) await conexao.query(`DROP TABLE IF EXISTS ${tabela}`);
+        await conexao.query('SET FOREIGN_KEY_CHECKS = 1');
+      } finally {
+        conexao.release();
+      }
+      await criarEsquema(this);
+    },
+    fechar: () => pool.end(),
+  };
+}
+
+const OPCOES = 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
+
+// Esquema na ordem de criação (dependências antes). Tipos conforme o modelo de dados (Figura 2).
+const TABELAS = [
+  { nome: 'usuario', sql: `
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    nome VARCHAR(100) NOT NULL,
+    email VARCHAR(150) NOT NULL UNIQUE,
+    senha_hash VARCHAR(255) NOT NULL,
+    data_nascimento DATE NOT NULL,
+    compartilha_localizacao TINYINT(1) NOT NULL DEFAULT 0,
+    lat_aprox DECIMAL(10,7),
+    lng_aprox DECIMAL(10,7),
+    bio VARCHAR(200),
+    foto VARCHAR(40),
+    perfil_publico TINYINT(1) NOT NULL DEFAULT 0,
+    criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP` },
+  { nome: 'modalidade', sql: `
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    nome VARCHAR(50) NOT NULL UNIQUE` },
+  { nome: 'usuario_modalidade', sql: `
+    usuario_id INT NOT NULL,
+    modalidade_id INT NOT NULL,
+    PRIMARY KEY (usuario_id, modalidade_id),
+    FOREIGN KEY (usuario_id) REFERENCES usuario(id),
+    FOREIGN KEY (modalidade_id) REFERENCES modalidade(id)` },
+  { nome: 'local_esportivo', sql: `
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    nome VARCHAR(150) NOT NULL UNIQUE,
+    latitude DECIMAL(10,7) NOT NULL,
+    longitude DECIMAL(10,7) NOT NULL,
+    descricao TEXT` },
+  { nome: 'local_modalidade', sql: `
+    local_id INT NOT NULL,
+    modalidade_id INT NOT NULL,
+    PRIMARY KEY (local_id, modalidade_id),
+    FOREIGN KEY (local_id) REFERENCES local_esportivo(id),
+    FOREIGN KEY (modalidade_id) REFERENCES modalidade(id)` },
+  { nome: 'grupo', sql: `
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    nome VARCHAR(60) NOT NULL,
+    modalidade_id INT NOT NULL,
+    local_id INT NOT NULL,
+    criador_id INT NOT NULL,
+    data_hora DATETIME NOT NULL,
+    descricao VARCHAR(500),
+    foto VARCHAR(40),
+    cancelado TINYINT(1) NOT NULL DEFAULT 0,
+    FOREIGN KEY (modalidade_id) REFERENCES modalidade(id),
+    FOREIGN KEY (local_id) REFERENCES local_esportivo(id),
+    FOREIGN KEY (criador_id) REFERENCES usuario(id)` },
+  // Quem foi removido pelo organizador não pode voltar a entrar.
+  { nome: 'grupo_removido', sql: `
+    grupo_id INT NOT NULL,
+    usuario_id INT NOT NULL,
+    PRIMARY KEY (grupo_id, usuario_id),
+    FOREIGN KEY (grupo_id) REFERENCES grupo(id),
+    FOREIGN KEY (usuario_id) REFERENCES usuario(id)` },
+  { nome: 'participante_grupo', sql: `
+    grupo_id INT NOT NULL,
+    usuario_id INT NOT NULL,
+    PRIMARY KEY (grupo_id, usuario_id),
+    FOREIGN KEY (grupo_id) REFERENCES grupo(id),
+    FOREIGN KEY (usuario_id) REFERENCES usuario(id)` },
+  { nome: 'bloqueio', sql: `
+    bloqueador_id INT NOT NULL,
+    bloqueado_id INT NOT NULL,
+    PRIMARY KEY (bloqueador_id, bloqueado_id),
+    FOREIGN KEY (bloqueador_id) REFERENCES usuario(id),
+    FOREIGN KEY (bloqueado_id) REFERENCES usuario(id)` },
+  { nome: 'mensagem', sql: `
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    remetente_id INT NOT NULL,
+    destinatario_id INT NOT NULL,
+    texto VARCHAR(1000) NOT NULL,
+    lida TINYINT(1) NOT NULL DEFAULT 0,
+    criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_mensagem_par (remetente_id, destinatario_id),
+    FOREIGN KEY (remetente_id) REFERENCES usuario(id),
+    FOREIGN KEY (destinatario_id) REFERENCES usuario(id)` },
+  { nome: 'mensagem_grupo', sql: `
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    grupo_id INT NOT NULL,
+    remetente_id INT NOT NULL,
+    texto VARCHAR(1000) NOT NULL,
+    criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_mensagem_grupo (grupo_id, id),
+    FOREIGN KEY (grupo_id) REFERENCES grupo(id),
+    FOREIGN KEY (remetente_id) REFERENCES usuario(id)` },
+  // Por participante: a partir de qual mensagem enxerga o chat (quem entra depois não vê o
+  // histórico anterior) e até qual já leu. Sem linha = vê tudo e não leu nada.
+  { nome: 'chat_grupo_membro', sql: `
+    grupo_id INT NOT NULL,
+    usuario_id INT NOT NULL,
+    desde_id INT NOT NULL DEFAULT 0,
+    lida_id INT NOT NULL DEFAULT 0,
+    PRIMARY KEY (grupo_id, usuario_id),
+    FOREIGN KEY (grupo_id) REFERENCES grupo(id),
+    FOREIGN KEY (usuario_id) REFERENCES usuario(id)` },
+  // Versão das sessões: trocar ou redefinir a senha incrementa e invalida tokens antigos.
+  { nome: 'sessao_versao', sql: `
+    usuario_id INT PRIMARY KEY,
+    versao INT NOT NULL DEFAULT 0,
+    FOREIGN KEY (usuario_id) REFERENCES usuario(id)` },
+  // Códigos de recuperação de senha (guardados com hash, válidos por 15 minutos).
+  { nome: 'recuperacao_senha', sql: `
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    usuario_id INT NOT NULL,
+    codigo_hash VARCHAR(255) NOT NULL,
+    expira_em BIGINT NOT NULL,
+    tentativas INT NOT NULL DEFAULT 0,
+    usado TINYINT(1) NOT NULL DEFAULT 0,
+    FOREIGN KEY (usuario_id) REFERENCES usuario(id)` },
+  { nome: 'denuncia', sql: `
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    denunciante_id INT NOT NULL,
+    denunciado_id INT NOT NULL,
+    motivo VARCHAR(500) NOT NULL,
+    criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (denunciante_id) REFERENCES usuario(id),
+    FOREIGN KEY (denunciado_id) REFERENCES usuario(id)` },
+  // Fotos (perfis e grupos) guardadas no próprio banco: o disco do servidor de homologação é temporário.
+  { nome: 'foto', sql: `
+    nome VARCHAR(40) PRIMARY KEY,
+    dados MEDIUMBLOB NOT NULL,
+    criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP` },
+];
+
+async function criarEsquema(db) {
+  for (const { nome, sql } of TABELAS) {
+    await db.run(`CREATE TABLE IF NOT EXISTS ${nome} (${sql}) ${OPCOES}`);
+  }
 }
 
 export const MODALIDADES = ['Corrida', 'Futebol', 'Vôlei', 'Tênis', 'Basquete', 'Ciclismo', 'Skate', 'Beach Tennis'];
@@ -148,7 +201,7 @@ export const LOCAIS = [
   ['Parque Moinhos de Vento (Parcão)', -30.0261, -51.2023,
     'Pista de caminhada e quadras de beach tennis (agendamento pelo 156+POA)', ['Corrida', 'Beach Tennis']],
   ['Parque Germânia', -30.0267, -51.1621, 'Pista de caminhada, quadras poliesportivas e de beach tennis',
-    ['Corrida', 'Futebol', 'Basquete', 'Beach Tennis','Tênis']],
+    ['Corrida', 'Futebol', 'Basquete', 'Beach Tennis']],
   ['Jardim Botânico', -30.0507, -51.1766, 'Trilhas para caminhada e corrida leve', ['Corrida']],
   ['Usina do Gasômetro', -30.0339, -51.2414, 'Orla com espaço para corrida e ciclismo', ['Corrida', 'Ciclismo']],
   ['Parque Marechal Mascarenhas de Moraes', -30.0071, -51.1458, 'Quadras, campo de futebol e quadras de beach tennis',
@@ -161,26 +214,20 @@ export const LOCAIS = [
 
 // Garante modalidades e locais do catálogo. Pode rodar a cada início do servidor:
 // cria o que falta (pelo nome), atualiza dados do local e completa as modalidades associadas.
-export function popularBase(db) {
-  const insMod = db.prepare('INSERT OR IGNORE INTO modalidade (nome) VALUES (?)');
-  MODALIDADES.forEach((m) => insMod.run(m));
-
-  const buscar = db.prepare('SELECT id FROM local_esportivo WHERE nome = ?');
-  const atualizar = db.prepare('UPDATE local_esportivo SET latitude = ?, longitude = ?, descricao = ? WHERE id = ?');
-  const inserir = db.prepare('INSERT INTO local_esportivo (nome, latitude, longitude, descricao) VALUES (?, ?, ?, ?)');
-  const associar = db.prepare(
-    `INSERT OR IGNORE INTO local_modalidade (local_id, modalidade_id)
-     SELECT ?, id FROM modalidade WHERE nome = ?`
-  );
+export async function popularBase(db) {
+  for (const m of MODALIDADES) await db.run('INSERT IGNORE INTO modalidade (nome) VALUES (?)', [m]);
   for (const [nome, latitude, longitude, descricao, modalidades] of LOCAIS) {
-    const existente = buscar.get(nome);
-    let id;
-    if (existente) {
-      id = existente.id;
-      atualizar.run(latitude, longitude, descricao, id);
-    } else {
-      id = Number(inserir.run(nome, latitude, longitude, descricao).lastInsertRowid);
+    await db.run(
+      `INSERT INTO local_esportivo (nome, latitude, longitude, descricao) VALUES (?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE latitude = VALUES(latitude), longitude = VALUES(longitude), descricao = VALUES(descricao)`,
+      [nome, latitude, longitude, descricao]
+    );
+    const { id } = await db.get('SELECT id FROM local_esportivo WHERE nome = ?', [nome]);
+    for (const m of modalidades) {
+      await db.run(
+        'INSERT IGNORE INTO local_modalidade (local_id, modalidade_id) SELECT ?, id FROM modalidade WHERE nome = ?',
+        [id, m]
+      );
     }
-    modalidades.forEach((m) => associar.run(id, m));
   }
 }

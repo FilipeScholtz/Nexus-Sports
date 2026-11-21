@@ -1,25 +1,27 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { abrirBanco, popularBase } from '../src/db.js';
 import { criarApp } from '../src/app.js';
 import { haversine, aproximarCoordenada } from '../src/geo.js';
 
+// Os testes usam um banco MySQL próprio (DATABASE_URL_TESTE), apagado e recriado a cada execução.
 let servidor, base, db;
 const emailsEnviados = [];
 
 before(async () => {
-  db = abrirBanco(':memory:');
-  popularBase(db);
+  db = await abrirBanco(process.env.DATABASE_URL_TESTE);
+  await db.apagarTudo();
+  await popularBase(db);
   servidor = criarApp(db, {
-    pastaFotos: mkdtempSync(join(tmpdir(), 'nexus-fotos-')),
     enviarEmail: (para, assunto, texto) => emailsEnviados.push({ para, assunto, texto }),
+    limitarRequisicoes: false,
   }).listen(0);
   base = `http://localhost:${servidor.address().port}`;
 });
-after(() => servidor.close());
+after(async () => {
+  servidor.close();
+  await db.fechar();
+});
 
 async function req(metodo, caminho, corpo, token) {
   const r = await fetch(base + caminho, {
@@ -68,8 +70,8 @@ test('CT05 rota protegida sem token retorna 401', async () => {
   assert.equal(r.status, 401);
 });
 
-test('CT06 senha não é armazenada em texto puro', () => {
-  const u = db.prepare("SELECT senha_hash FROM usuario WHERE email = 'ana@teste.com'").get();
+test('CT06 senha não é armazenada em texto puro', async () => {
+  const u = await db.get("SELECT senha_hash FROM usuario WHERE email = 'ana@teste.com'");
   assert.notEqual(u.senha_hash, 'senha1234');
   assert.ok(u.senha_hash.includes(':'));
 });
@@ -85,7 +87,7 @@ test('CT08 coordenada exata não é persistida, apenas a aproximada', async () =
   const exata = { lat: -30.034612, lng: -51.217791 };
   const r = await req('PUT', '/me/localizacao', { consentimento: true, ...exata }, u.token);
   assert.equal(r.status, 200);
-  const linha = db.prepare('SELECT lat_aprox, lng_aprox FROM usuario WHERE id = ?').get(u.id);
+  const linha = await db.get('SELECT lat_aprox, lng_aprox FROM usuario WHERE id = ?', [u.id]);
   assert.notEqual(linha.lat_aprox, exata.lat);
   assert.notEqual(linha.lng_aprox, exata.lng);
   const erro = haversine(exata.lat, exata.lng, linha.lat_aprox, linha.lng_aprox);
@@ -96,7 +98,7 @@ test('CT09 revogar consentimento apaga a localização armazenada', async () => 
   const u = await novoUsuario('Diego');
   await req('PUT', '/me/localizacao', { consentimento: true, ...CENTRO }, u.token);
   await req('PUT', '/me/localizacao', { consentimento: false }, u.token);
-  const l = db.prepare('SELECT compartilha_localizacao, lat_aprox, lng_aprox FROM usuario WHERE id = ?').get(u.id);
+  const l = await db.get('SELECT compartilha_localizacao, lat_aprox, lng_aprox FROM usuario WHERE id = ?', [u.id]);
   assert.equal(l.compartilha_localizacao, 0);
   assert.equal(l.lat_aprox, null);
   assert.equal(l.lng_aprox, null);
@@ -554,7 +556,9 @@ test('CT44 esqueci a senha: mesma resposta para e-mail inexistente; código rede
 test('CT45 código de recuperação expirado é recusado', async () => {
   await novoUsuario('Olga');
   const codigo = await pedirCodigo('olga@teste.com');
-  db.prepare("UPDATE recuperacao_senha SET expira_em = 0 WHERE usuario_id = (SELECT id FROM usuario WHERE email = 'olga@teste.com')").run();
+  await db.run(
+    "UPDATE recuperacao_senha r JOIN usuario u ON u.id = r.usuario_id SET r.expira_em = 0 WHERE u.email = 'olga@teste.com'"
+  );
   assert.equal((await req('POST', '/auth/redefinir-senha', { email: 'olga@teste.com', codigo, nova_senha: 'novaSenha99' })).status, 400);
   assert.equal(await login('olga@teste.com', 'senha1234'), 200);
 });
@@ -564,17 +568,35 @@ test('CT47 catálogo: 8 modalidades e locais de skate e beach tennis; reexecutar
   const nomes = (await req('GET', '/modalidades', null, u.token)).corpo.map((m) => m.nome);
   assert.equal(nomes.length, 8);
   assert.ok(nomes.includes('Skate') && nomes.includes('Beach Tennis'));
-  const id = (nome) => db.prepare('SELECT id FROM modalidade WHERE nome = ?').get(nome).id;
+  const id = async (nome) => (await db.get('SELECT id FROM modalidade WHERE nome = ?', [nome])).id;
   const locaisDe = async (modalidade) =>
-    (await req('GET', `/locais?lat=${CENTRO.lat}&lng=${CENTRO.lng}&raio_m=20000&modalidades=${id(modalidade)}`, null, u.token))
+    (await req('GET', `/locais?lat=${CENTRO.lat}&lng=${CENTRO.lng}&raio_m=20000&modalidades=${await id(modalidade)}`, null, u.token))
       .corpo.map((l) => l.nome);
   const skate = await locaisDe('Skate');
   assert.ok(['IAPI Skate Park', 'Parque Marinha do Brasil', 'Orla do Guaíba'].every((n) => skate.includes(n)));
   assert.ok((await locaisDe('Beach Tennis')).includes('Parque Germânia'));
-  const contar = () => db.prepare('SELECT COUNT(*) AS n FROM local_esportivo').get().n;
-  const antes = contar();
-  popularBase(db);
-  assert.equal(contar(), antes);
+  const contar = async () => (await db.get('SELECT COUNT(*) AS n FROM local_esportivo')).n;
+  const antes = await contar();
+  await popularBase(db);
+  assert.equal(await contar(), antes);
+});
+
+test('CT48 limite de requisições: excesso de pedidos de recuperação retorna 429', async () => {
+  const comLimite = criarApp(db, { enviarEmail: () => {} }).listen(0);
+  const url = `http://localhost:${comLimite.address().port}/auth/esqueci-senha`;
+  const pedir = () => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"email":"x@teste.com"}' });
+  try {
+    for (let i = 0; i < 10; i++) assert.equal((await pedir()).status, 200);
+    assert.equal((await pedir()).status, 429);
+  } finally {
+    comLimite.close();
+  }
+});
+
+test('CT49 rota de saúde responde sem autenticação', async () => {
+  const r = await req('GET', '/saude');
+  assert.equal(r.status, 200);
+  assert.equal(r.corpo.ok, true);
 });
 
 test('CT46 após 5 tentativas erradas, nem o código correto é aceito', async () => {

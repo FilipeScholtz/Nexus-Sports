@@ -1,5 +1,6 @@
 // Mede o tempo de resposta do endpoint de proximidade com N usuários simulados.
-// Uso: node scripts/benchmark.js [usuarios] [requisicoes]
+// Usa o banco de testes (DATABASE_URL_TESTE), que é apagado e recriado.
+// Uso: npm run bench -- [usuarios] [requisicoes]
 import { abrirBanco, popularBase } from '../src/db.js';
 import { criarApp } from '../src/app.js';
 import { aproximarCoordenada } from '../src/geo.js';
@@ -7,20 +8,20 @@ import { aproximarCoordenada } from '../src/geo.js';
 const N = Number(process.argv[2]) || 500;
 const REQ = Number(process.argv[3]) || 200;
 
-const db = abrirBanco(':memory:');
-popularBase(db);
-const servidor = criarApp(db).listen(0);
+const db = await abrirBanco(process.env.DATABASE_URL_TESTE);
+await db.apagarTudo();
+await popularBase(db);
+const servidor = criarApp(db, { limitarRequisicoes: false }).listen(0);
 const base = `http://localhost:${servidor.address().port}`;
 
-const ins = db.prepare(
-  `INSERT INTO usuario (nome, email, senha_hash, data_nascimento, compartilha_localizacao, lat_aprox, lng_aprox)
-   VALUES (?, ?, 'x:x', '1995-01-01', 1, ?, ?)`
-);
-const insMod = db.prepare('INSERT INTO usuario_modalidade (usuario_id, modalidade_id) VALUES (?, ?)');
 for (let i = 0; i < N; i++) {
   const a = aproximarCoordenada(-30.1 + Math.random() * 0.15, -51.3 + Math.random() * 0.15);
-  const r = ins.run(`U${i}`, `u${i}@sim.com`, a.lat, a.lng);
-  insMod.run(Number(r.lastInsertRowid), 1 + (i % 6));
+  const { id } = await db.run(
+    `INSERT INTO usuario (nome, email, senha_hash, data_nascimento, compartilha_localizacao, lat_aprox, lng_aprox)
+     VALUES (?, ?, 'x:x', '1995-01-01', 1, ?, ?)`,
+    [`U${i}`, `u${i}@sim.com`, a.lat, a.lng]
+  );
+  await db.run('INSERT INTO usuario_modalidade (usuario_id, modalidade_id) VALUES (?, ?)', [id, 1 + (i % 6)]);
 }
 
 const post = (c, b) =>
@@ -47,3 +48,4 @@ const media = tempos.reduce((s, t) => s + t, 0) / tempos.length;
 console.log(`Usuários simulados: ${N} | Requisições: ${REQ}`);
 console.log(`Média: ${media.toFixed(1)} ms | P50: ${pct(50).toFixed(1)} ms | P95: ${pct(95).toFixed(1)} ms | Máx: ${tempos.at(-1).toFixed(1)} ms`);
 servidor.close();
+await db.fechar();
