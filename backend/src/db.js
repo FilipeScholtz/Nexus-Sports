@@ -1,8 +1,13 @@
+import { readFileSync } from 'node:fs';
 import mysql from 'mysql2/promise';
 
+// Certificado da Aiven: em texto (MYSQL_CA, usado no Render) ou pelo caminho do arquivo (MYSQL_CA_ARQUIVO).
+const certificado = () =>
+  process.env.MYSQL_CA || (process.env.MYSQL_CA_ARQUIVO ? readFileSync(process.env.MYSQL_CA_ARQUIVO, 'utf8') : undefined);
+
 // Banco MySQL (local no desenvolvimento, Aiven na homologação), configurado por URL:
-// mysql://usuario:senha@host:porta/banco. Com MYSQL_CA (certificado em texto), a conexão usa SSL.
-export async function abrirBanco(url = process.env.DATABASE_URL, { ca = process.env.MYSQL_CA } = {}) {
+// mysql://usuario:senha@host:porta/banco. Com certificado, a conexão usa SSL.
+export async function abrirBanco(url = process.env.DATABASE_URL, { ca = certificado() } = {}) {
   if (!url) throw new Error('Defina DATABASE_URL (ex.: mysql://nexus:senha@localhost:3306/nexus_dev)');
   const endereco = new URL(url);
   endereco.searchParams.delete('ssl-mode'); // parâmetro da Aiven que o driver não reconhece

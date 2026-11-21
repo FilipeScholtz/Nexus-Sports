@@ -3,6 +3,8 @@ node_modules/
 *.sqlite-journal
 *.sqlite-wal
 *.sqlite-shm
-.env
+.env*
+!.env.exemplo
+*.pem
 uploads/
 *.log

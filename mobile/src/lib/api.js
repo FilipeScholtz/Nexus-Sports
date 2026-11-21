@@ -27,8 +27,21 @@ export async function apagarToken() {
 // Fonte para <Image> de uma foto do servidor (nome aleatório informado pela API).
 export const fonteFoto = (arquivo) => (arquivo ? { uri: `${BASE}/fotos/${arquivo}` } : null);
 
+// Requisições que passam deste tempo provavelmente encontraram o servidor "dormindo"
+// (hospedagem gratuita); o app avisa o usuário em vez de parecer travado.
+const TEMPO_LENTO_MS = 5000;
+let requisicoesLentas = 0;
+let aoMudarDemora = () => {};
+export const definirAoMudarDemora = (fn) => { aoMudarDemora = fn; };
+
 export async function api(metodo, caminho, corpo) {
   const token = await lerToken();
+  let lenta = false;
+  const timer = setTimeout(() => {
+    lenta = true;
+    requisicoesLentas += 1;
+    aoMudarDemora(true);
+  }, TEMPO_LENTO_MS);
   let r;
   try {
     r = await fetch(BASE + caminho, {
@@ -37,7 +50,13 @@ export async function api(metodo, caminho, corpo) {
       body: corpo ? JSON.stringify(corpo) : undefined,
     });
   } catch {
-    throw new Error('Sem conexão com o servidor. Verifique se o celular está no mesmo Wi-Fi.');
+    throw new Error('Sem conexão com o servidor. Verifique sua internet e tente novamente.');
+  } finally {
+    clearTimeout(timer);
+    if (lenta) {
+      requisicoesLentas -= 1;
+      aoMudarDemora(requisicoesLentas > 0);
+    }
   }
   const dados = await r.json().catch(() => ({}));
   if (r.status === 401 && token) aoExpirar();
