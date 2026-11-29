@@ -2,11 +2,9 @@ import * as SecureStore from 'expo-secure-store';
 
 const BASE = process.env.EXPO_PUBLIC_API_URL;
 
-// Chamado quando a API recusa o token (expirado após 2 h); o AuthProvider registra o logout.
 let aoExpirar = () => {};
 export const definirAoExpirar = (fn) => { aoExpirar = fn; };
 
-// O token fica também em memória para evitar ler o armazenamento seguro a cada requisição.
 let tokenAtual = null;
 
 export async function salvarToken(t) {
@@ -24,11 +22,8 @@ export async function apagarToken() {
   await SecureStore.deleteItemAsync('token');
 }
 
-// Fonte para <Image> de uma foto do servidor (nome aleatório informado pela API).
 export const fonteFoto = (arquivo) => (arquivo ? { uri: `${BASE}/fotos/${arquivo}` } : null);
 
-// Requisições que passam deste tempo provavelmente encontraram o servidor "dormindo"
-// (hospedagem gratuita); o app avisa o usuário em vez de parecer travado.
 const TEMPO_LENTO_MS = 5000;
 let requisicoesLentas = 0;
 let aoMudarDemora = () => {};

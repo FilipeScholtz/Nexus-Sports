@@ -4,7 +4,6 @@ import { abrirBanco, popularBase } from '../src/db.js';
 import { criarApp } from '../src/app.js';
 import { haversine, aproximarCoordenada } from '../src/geo.js';
 
-// Os testes usam um banco MySQL próprio (DATABASE_URL_TESTE), apagado e recriado a cada execução.
 let servidor, base, db;
 const emailsEnviados = [];
 
@@ -39,7 +38,6 @@ async function novoUsuario(nome, nasc = '1998-05-10') {
   return { id: c.corpo.id, token: l.corpo.token };
 }
 
-// Pontos de referência (Porto Alegre)
 const CENTRO = { lat: -30.0346, lng: -51.2177 };
 
 test('CT01 cadastro de adulto válido retorna 201', async () => {
@@ -133,8 +131,8 @@ test('CT12 filtro por modalidade só retorna praticantes da modalidade', async (
   const a = await novoUsuario('Hugo');
   const b = await novoUsuario('Iris');
   const c = await novoUsuario('Joao');
-  await req('PUT', '/me/modalidades', { modalidades: [1] }, b.token); // Corrida
-  await req('PUT', '/me/modalidades', { modalidades: [2] }, c.token); // Futebol
+  await req('PUT', '/me/modalidades', { modalidades: [1] }, b.token);
+  await req('PUT', '/me/modalidades', { modalidades: [2] }, c.token);
   for (const u of [a, b, c]) await req('PUT', '/me/localizacao', { consentimento: true, ...CENTRO }, u.token);
   const r = await req('GET', '/usuarios/proximos?modalidade_id=1', null, a.token);
   const ids = r.corpo.map((x) => x.id);
@@ -233,9 +231,9 @@ test('CT21 próximos com lista de modalidades retorna quem tem ao menos uma em c
   const b = await novoUsuario('Xenia');
   const c = await novoUsuario('Yuri');
   const d = await novoUsuario('Zelia');
-  await req('PUT', '/me/modalidades', { modalidades: [1] }, b.token); // Corrida
-  await req('PUT', '/me/modalidades', { modalidades: [2] }, c.token); // Futebol
-  await req('PUT', '/me/modalidades', { modalidades: [3] }, d.token); // Vôlei
+  await req('PUT', '/me/modalidades', { modalidades: [1] }, b.token);
+  await req('PUT', '/me/modalidades', { modalidades: [2] }, c.token);
+  await req('PUT', '/me/modalidades', { modalidades: [3] }, d.token);
   for (const u of [a, b, c, d]) await req('PUT', '/me/localizacao', { consentimento: true, ...CENTRO }, u.token);
   const r = await req('GET', '/usuarios/proximos?modalidades=1,2', null, a.token);
   const ids = r.corpo.map((x) => x.id);
@@ -256,7 +254,6 @@ test('CT22 lista de grupos filtrada por lista de modalidades', async () => {
   assert.ok(r.corpo.every((g) => ['Tênis', 'Corrida'].includes(g.modalidade)));
 });
 
-// Grupo de teste: a cria, b entra, c fica de fora.
 async function grupoComParticipante(sufixo) {
   const a = await novoUsuario(`Dono${sufixo}`);
   const b = await novoUsuario(`Membro${sufixo}`);
@@ -400,7 +397,6 @@ test('CT33 próximos: perfil privado não exibe esportes nem foto, mas o filtro 
   assert.equal(achado.foto, null);
 });
 
-// Dois usuários próximos (ambos compartilhando localização no centro).
 async function parProximo(sufixo) {
   const a = await novoUsuario(`Remet${sufixo}`);
   const b = await novoUsuario(`Dest${sufixo}`);
@@ -516,7 +512,6 @@ test('CT42 não lidas do grupo entram no total e zeram ao ler; grupo cancelado f
 
 const login = async (email, senha) => (await req('POST', '/auth/login', { email, senha })).status;
 
-// Pede o código de recuperação e devolve o código "enviado" por e-mail.
 async function pedirCodigo(email) {
   const antes = emailsEnviados.length;
   const r = await req('POST', '/auth/esqueci-senha', { email });

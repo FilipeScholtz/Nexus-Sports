@@ -2,7 +2,6 @@ import { ActivityIndicator, Pressable, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { cores, estilos } from '../lib/tema';
 
-// Campo de texto com botão de enviar, na base das telas de conversa.
 export default function BarraMensagem({ valor, aoMudar, aoEnviar, enviando }) {
   const vazio = !valor.trim();
   return (

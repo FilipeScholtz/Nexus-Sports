@@ -1,12 +1,20 @@
-// Mede o tempo de resposta do endpoint de proximidade com N usuários simulados.
-// Usa o banco de testes (DATABASE_URL_TESTE), que é apagado e recriado.
-// Uso: npm run bench -- [usuarios] [requisicoes]
 import { abrirBanco, popularBase } from '../src/db.js';
 import { criarApp } from '../src/app.js';
-import { aproximarCoordenada } from '../src/geo.js';
+import { aproximarCoordenada, haversine } from '../src/geo.js';
 
 const N = Number(process.argv[2]) || 500;
 const REQ = Number(process.argv[3]) || 200;
+const PONTOS_PRECISAO = 1000;
+
+const erros = [];
+for (let i = 0; i < PONTOS_PRECISAO; i++) {
+  const lat = -30.1 + Math.random() * 0.15;
+  const lng = -51.3 + Math.random() * 0.15;
+  const a = aproximarCoordenada(lat, lng);
+  erros.push(haversine(lat, lng, a.lat, a.lng));
+}
+const erroMedio = erros.reduce((s, e) => s + e, 0) / erros.length;
+const erroMaximo = Math.max(...erros);
 
 const db = await abrirBanco(process.env.DATABASE_URL_TESTE);
 await db.apagarTudo();
@@ -45,7 +53,9 @@ tempos.sort((a, b) => a - b);
 const pct = (p) => tempos[Math.min(tempos.length - 1, Math.floor((p / 100) * tempos.length))];
 const media = tempos.reduce((s, t) => s + t, 0) / tempos.length;
 
-console.log(`Usuários simulados: ${N} | Requisições: ${REQ}`);
-console.log(`Média: ${media.toFixed(1)} ms | P50: ${pct(50).toFixed(1)} ms | P95: ${pct(95).toFixed(1)} ms | Máx: ${tempos.at(-1).toFixed(1)} ms`);
+console.log(`Precisão da aproximação (${PONTOS_PRECISAO} pontos):`);
+console.log(`  Erro médio: ${erroMedio.toFixed(1)} m | Erro máximo: ${erroMaximo.toFixed(1)} m (critério: < 400 m)`);
+console.log(`Desempenho da busca de próximos (usuários simulados: ${N} | requisições: ${REQ}):`);
+console.log(`  Média: ${media.toFixed(1)} ms | P50: ${pct(50).toFixed(1)} ms | P95: ${pct(95).toFixed(1)} ms | Máx: ${tempos.at(-1).toFixed(1)} ms (critério: P95 <= 1000 ms)`);
 servidor.close();
 await db.fechar();

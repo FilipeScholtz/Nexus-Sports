@@ -2,18 +2,14 @@ import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { api } from './api';
 
-// Intervalo de busca por mensagens novas enquanto a conversa está aberta.
 const INTERVALO_MS = 4000;
 
-// Junta mensagens novas às atuais, sem duplicar (o envio e a busca periódica podem trazer a mesma).
 const juntar = (atuais, novas) => {
   const porId = new Map(atuais.map((m) => [m.id, m]));
   novas.forEach((m) => porId.set(m.id, m));
   return [...porId.values()].sort((a, b) => a.id - b.id);
 };
 
-// Estado de uma conversa (privada ou de grupo) com busca periódica e envio.
-// `caminho` é a rota de mensagens na API; `aoCarregar` recebe a resposta completa (cabeçalho).
 export function useChat(caminho, aoCarregar) {
   const [mensagens, setMensagens] = useState([]);
   const [texto, setTexto] = useState('');

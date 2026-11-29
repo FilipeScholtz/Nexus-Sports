@@ -1,8 +1,6 @@
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 
-// Abre a galeria, permite recortar e devolve a imagem reduzida (800 px de largura)
-// em JPEG base64, pronta para enviar à API; null se o usuário cancelar.
 export async function escolherFoto(aspecto = [1, 1]) {
   const r = await ImagePicker.launchImageLibraryAsync({
     mediaTypes: ['images'],

@@ -3,10 +3,8 @@ import { ScrollView, View } from 'react-native';
 import { api } from '../lib/api';
 import Chip from './Chip';
 
-// Valor do filtro: 'meus' (favoritos do perfil), 'todos' ou o id de uma modalidade.
 export const filtroInicial = (favoritos) => (favoritos.length ? 'meus' : 'todos');
 
-// Converte o filtro na lista de ids enviada à API ([] = sem filtro).
 export const idsDoFiltro = (filtro, favoritos) =>
   filtro === 'meus' ? favoritos : filtro === 'todos' ? [] : [filtro];
 

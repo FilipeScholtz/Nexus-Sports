@@ -5,8 +5,6 @@ import { formatarDistancia } from '../lib/formato';
 import { cores, estilos } from '../lib/tema';
 import PainelInferior from './PainelInferior';
 
-// Links de rota até o local (coordenada pública do local, RN09). Nenhum precisa de chave de API;
-// a posição do usuário não é enviada: o aplicativo de navegação usa o GPS do próprio celular.
 const destinos = (lat, lng) => [
   { nome: 'Waze', icone: 'car-outline', url: `https://waze.com/ul?ll=${lat},${lng}&navigate=yes` },
   { nome: 'Google Maps', icone: 'map-outline', url: `https://www.google.com/maps/dir/?api=1&destination=${lat}%2C${lng}` },
@@ -15,7 +13,6 @@ const destinos = (lat, lng) => [
     : []),
 ];
 
-// Painel "Como chegar". `local` = { nome, latitude, longitude, distancia_m?, modalidades? } ou null.
 export default function ComoChegar({ local, aoFechar }) {
   return (
     <PainelInferior visivel={!!local} aoFechar={aoFechar}>

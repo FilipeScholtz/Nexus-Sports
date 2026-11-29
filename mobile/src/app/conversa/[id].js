@@ -9,7 +9,6 @@ import BarraMensagem from '../../components/BarraMensagem';
 import { useChat } from '../../lib/chat';
 import { cores, estilos } from '../../lib/tema';
 
-// Conversa privada com um praticante (RF13).
 export default function Conversa() {
   const { id } = useLocalSearchParams();
   const [contato, setContato] = useState(null);

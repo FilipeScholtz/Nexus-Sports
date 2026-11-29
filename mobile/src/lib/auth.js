@@ -12,7 +12,6 @@ export function AuthProvider({ children }) {
     setUsuario(null);
   }, []);
 
-  // Dados do perfil (GET /me): nome, consentimento de localização e modalidades.
   const recarregar = useCallback(async () => {
     setUsuario(await api('GET', '/me'));
   }, []);

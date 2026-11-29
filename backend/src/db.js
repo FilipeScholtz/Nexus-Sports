@@ -1,31 +1,26 @@
 import { readFileSync } from 'node:fs';
 import mysql from 'mysql2/promise';
 
-// Certificado da Aiven: em texto (MYSQL_CA, usado no Render) ou pelo caminho do arquivo (MYSQL_CA_ARQUIVO).
 const certificado = () =>
   process.env.MYSQL_CA || (process.env.MYSQL_CA_ARQUIVO ? readFileSync(process.env.MYSQL_CA_ARQUIVO, 'utf8') : undefined);
 
-// Banco MySQL (local no desenvolvimento, Aiven na homologação), configurado por URL:
-// mysql://usuario:senha@host:porta/banco. Com certificado, a conexão usa SSL.
 export async function abrirBanco(url = process.env.DATABASE_URL, { ca = certificado() } = {}) {
   if (!url) throw new Error('Defina DATABASE_URL (ex.: mysql://nexus:senha@localhost:3306/nexus_dev)');
   const endereco = new URL(url);
-  endereco.searchParams.delete('ssl-mode'); // parâmetro da Aiven que o driver não reconhece
+  endereco.searchParams.delete('ssl-mode');
   const pool = mysql.createPool({
     uri: endereco.toString(),
     connectionLimit: 5,
-    dateStrings: true, // DATETIME volta como texto "AAAA-MM-DD HH:MM:SS", no mesmo formato de antes
-    decimalNumbers: true, // DECIMAL (coordenadas, somas) volta como número
+    dateStrings: true,
+    decimalNumbers: true,
     ssl: ca ? { ca, rejectUnauthorized: true } : undefined,
   });
-  // Datas sempre em UTC, independentemente do fuso do servidor do banco.
   pool.pool.on('connection', (conexao) => conexao.query("SET time_zone = '+00:00'"));
   const db = envolver(pool);
   await criarEsquema(db);
   return db;
 }
 
-// Interface mínima usada pelas rotas: todas as consultas são assíncronas.
 function envolver(pool) {
   return {
     async all(sql, params = []) {
@@ -39,7 +34,6 @@ function envolver(pool) {
       const [r] = await pool.query(sql, params);
       return { id: r.insertId, alteradas: r.affectedRows };
     },
-    // Apaga todas as tabelas. Só permitido em bancos cujo nome contém "teste" (testes e benchmark).
     async apagarTudo() {
       const { banco } = await this.get('SELECT DATABASE() AS banco');
       if (!/teste/i.test(banco)) throw new Error(`Recusado: o banco "${banco}" não é de teste`);
@@ -59,7 +53,6 @@ function envolver(pool) {
 
 const OPCOES = 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
 
-// Esquema na ordem de criação (dependências antes). Tipos conforme o modelo de dados (Figura 2).
 const TABELAS = [
   { nome: 'usuario', sql: `
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -108,7 +101,6 @@ const TABELAS = [
     FOREIGN KEY (modalidade_id) REFERENCES modalidade(id),
     FOREIGN KEY (local_id) REFERENCES local_esportivo(id),
     FOREIGN KEY (criador_id) REFERENCES usuario(id)` },
-  // Quem foi removido pelo organizador não pode voltar a entrar.
   { nome: 'grupo_removido', sql: `
     grupo_id INT NOT NULL,
     usuario_id INT NOT NULL,
@@ -146,8 +138,6 @@ const TABELAS = [
     INDEX idx_mensagem_grupo (grupo_id, id),
     FOREIGN KEY (grupo_id) REFERENCES grupo(id),
     FOREIGN KEY (remetente_id) REFERENCES usuario(id)` },
-  // Por participante: a partir de qual mensagem enxerga o chat (quem entra depois não vê o
-  // histórico anterior) e até qual já leu. Sem linha = vê tudo e não leu nada.
   { nome: 'chat_grupo_membro', sql: `
     grupo_id INT NOT NULL,
     usuario_id INT NOT NULL,
@@ -156,12 +146,10 @@ const TABELAS = [
     PRIMARY KEY (grupo_id, usuario_id),
     FOREIGN KEY (grupo_id) REFERENCES grupo(id),
     FOREIGN KEY (usuario_id) REFERENCES usuario(id)` },
-  // Versão das sessões: trocar ou redefinir a senha incrementa e invalida tokens antigos.
   { nome: 'sessao_versao', sql: `
     usuario_id INT PRIMARY KEY,
     versao INT NOT NULL DEFAULT 0,
     FOREIGN KEY (usuario_id) REFERENCES usuario(id)` },
-  // Códigos de recuperação de senha (guardados com hash, válidos por 15 minutos).
   { nome: 'recuperacao_senha', sql: `
     id INT AUTO_INCREMENT PRIMARY KEY,
     usuario_id INT NOT NULL,
@@ -178,7 +166,6 @@ const TABELAS = [
     criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (denunciante_id) REFERENCES usuario(id),
     FOREIGN KEY (denunciado_id) REFERENCES usuario(id)` },
-  // Fotos (perfis e grupos) guardadas no próprio banco: o disco do servidor de homologação é temporário.
   { nome: 'foto', sql: `
     nome VARCHAR(40) PRIMARY KEY,
     dados MEDIUMBLOB NOT NULL,
@@ -193,8 +180,6 @@ async function criarEsquema(db) {
 
 export const MODALIDADES = ['Corrida', 'Futebol', 'Vôlei', 'Tênis', 'Basquete', 'Ciclismo', 'Skate', 'Beach Tennis'];
 
-// Catálogo de espaços esportivos públicos de Porto Alegre (coordenadas aproximadas).
-// Skate e beach tennis conforme notícias da Prefeitura e do Central do Skate (out/2026).
 export const LOCAIS = [
   ['Parque Farroupilha (Redenção)', -30.0346, -51.2177, 'Parque urbano com pista de corrida e quadras',
     ['Corrida', 'Futebol', 'Vôlei', 'Basquete']],
@@ -217,8 +202,6 @@ export const LOCAIS = [
   ['IAPI Skate Park', -30.0178, -51.1798, 'Pista pública de skate na Praça Frederico Arnaldo Ballvé', ['Skate']],
 ];
 
-// Garante modalidades e locais do catálogo. Pode rodar a cada início do servidor:
-// cria o que falta (pelo nome), atualiza dados do local e completa as modalidades associadas.
 export async function popularBase(db) {
   for (const m of MODALIDADES) await db.run('INSERT IGNORE INTO modalidade (nome) VALUES (?)', [m]);
   for (const [nome, latitude, longitude, descricao, modalidades] of LOCAIS) {

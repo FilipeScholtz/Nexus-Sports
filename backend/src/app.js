@@ -38,7 +38,6 @@ function idade(dataNascimento, hoje = new Date()) {
   return anos;
 }
 
-// "2026-11-08T16:00" válido? Devolve o valor para o DATETIME do MySQL ("2026-11-08 16:00:00") ou null.
 function dataHoraParaBanco(valor) {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(String(valor))) return null;
   const d = new Date(`${valor}:00Z`);
@@ -46,10 +45,8 @@ function dataHoraParaBanco(valor) {
   return `${valor.replace('T', ' ')}:00`;
 }
 
-// Mesmo formato que a API sempre devolveu para data e hora do grupo: "2026-11-08T16:00".
 const DATA_HORA_GRUPO = "DATE_FORMAT(g.data_hora, '%Y-%m-%dT%H:%i')";
 
-// Limites de requisições por IP, por janela de tempo (proteção contra força bruta e abuso).
 const LIMITES = {
   autenticacao: { windowMs: 15 * 60 * 1000, limit: 50 },
   recuperacao: { windowMs: 15 * 60 * 1000, limit: 10 },
@@ -63,9 +60,8 @@ export function criarApp(db, {
   confiarProxy = false,
 } = {}) {
   const app = express();
-  // Atrás do proxy do Render, o IP real do cliente vem no cabeçalho X-Forwarded-For.
   if (confiarProxy) app.set('trust proxy', 1);
-  app.use(express.json({ limit: '3mb' })); // fotos chegam em base64 (até 1,5 MB)
+  app.use(express.json({ limit: '3mb' }));
 
   const falha = (res, status, erro) => res.status(status).json({ erro });
 
@@ -82,7 +78,6 @@ export function criarApp(db, {
   const limiteRecuperacao = limitador('recuperacao');
   const limiteMensagens = limitador('mensagens');
 
-  // O token carrega a versão de sessão do usuário; trocar a senha a incrementa (encerra sessões antigas).
   const versaoSessao = async (usuarioId) =>
     (await db.get('SELECT versao FROM sessao_versao WHERE usuario_id = ?', [usuarioId]))?.versao ?? 0;
 
@@ -110,7 +105,6 @@ export function criarApp(db, {
     next();
   }
 
-  // Há bloqueio em qualquer direção entre os dois usuários?
   const existeBloqueio = async (a, b) =>
     !!(await db.get(
       `SELECT 1 FROM bloqueio
@@ -118,7 +112,6 @@ export function criarApp(db, {
       [a, b, b, a]
     ));
 
-  // Todos os usuários com quem `eu` tem bloqueio, em qualquer direção (uma consulta só, para listas).
   const bloqueadosDe = async (eu) =>
     new Set(
       (await db.all(
@@ -128,11 +121,9 @@ export function criarApp(db, {
       )).map((l) => l.id)
     );
 
-  // Lista de ids na query ("1,3" -> [1, 3]); ausente -> null (sem filtro).
   const listaIds = (valor) =>
     valor ? String(valor).split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0) : null;
 
-  // Modalidades de vários usuários (ou locais) de uma vez: Map id -> [{ id, nome }].
   async function modalidadesPor(tabela, coluna, ids) {
     const mapa = new Map(ids.map((id) => [id, []]));
     if (!ids.length) return mapa;
@@ -147,13 +138,11 @@ export function criarApp(db, {
   const modalidadesDoUsuario = async (id) =>
     (await modalidadesPor('usuario_modalidade', 'usuario_id', [id])).get(id);
 
-  // ---------- Saúde (usada pelo Render e para "acordar" o servidor) ----------
   app.get('/saude', async (req, res) => {
     await db.get('SELECT 1 AS ok');
     res.json({ ok: true });
   });
 
-  // ---------- Autenticação (RF01, RF02) ----------
   app.post('/auth/cadastro', limiteAutenticacao, async (req, res) => {
     const { nome, email, senha, data_nascimento: nasc } = req.body || {};
     if (!nome || !email || !senha || !nasc) return falha(res, 400, 'Campos obrigatórios ausentes');
@@ -184,7 +173,6 @@ export function criarApp(db, {
     res.json({ token: await emitirToken(u.id) });
   });
 
-  // ---------- Senha: trocar e recuperar (RF15) ----------
   app.put('/me/senha', autenticar, async (req, res) => {
     const { senha_atual: atual, nova_senha: nova } = req.body || {};
     const u = await db.get('SELECT senha_hash FROM usuario WHERE id = ?', [req.usuarioId]);
@@ -194,11 +182,9 @@ export function criarApp(db, {
     }
     await db.run('UPDATE usuario SET senha_hash = ? WHERE id = ?', [hashSenha(String(nova)), req.usuarioId]);
     await encerrarSessoes(req.usuarioId);
-    // Novo token para manter este aparelho conectado; os demais precisam entrar de novo.
     res.json({ token: await emitirToken(req.usuarioId) });
   });
 
-  // A resposta é a mesma exista ou não o e-mail, para não revelar quem tem conta.
   const RESPOSTA_ESQUECI = { mensagem: 'Se o e-mail estiver cadastrado, enviamos um código de 6 dígitos.' };
 
   app.post('/auth/esqueci-senha', limiteRecuperacao, async (req, res) => {
@@ -243,7 +229,6 @@ export function criarApp(db, {
     res.json({ mensagem: 'Senha redefinida. Entre com a nova senha.' });
   });
 
-  // ---------- Perfil e modalidades (RF03) ----------
   app.get('/modalidades', autenticar, async (req, res) => {
     res.json(await db.all('SELECT id, nome FROM modalidade ORDER BY nome'));
   });
@@ -263,7 +248,6 @@ export function criarApp(db, {
     res.json({ modalidades: ids });
   });
 
-  // Perfil do próprio usuário: sem coordenadas, nem mesmo as aproximadas (RNF07).
   app.get('/me', autenticar, async (req, res) => {
     const u = await db.get(
       'SELECT id, nome, email, compartilha_localizacao, bio, foto, perfil_publico FROM usuario WHERE id = ?',
@@ -278,8 +262,6 @@ export function criarApp(db, {
     });
   });
 
-  // ---------- Perfil e privacidade (RF14) ----------
-  // Perfil privado (padrão): outros usuários veem apenas o nome.
   app.put('/me/perfil', autenticar, async (req, res) => {
     const u = await db.get('SELECT nome, bio, perfil_publico FROM usuario WHERE id = ?', [req.usuarioId]);
     const corpo = req.body || {};
@@ -310,9 +292,6 @@ export function criarApp(db, {
     res.json({ foto });
   });
 
-  // ---------- Política de localização (RF04, RN01 a RN03) ----------
-  // Sem consentimento explícito nada é gravado. Com consentimento, grava-se apenas a
-  // coordenada aproximada (centro de célula de ~555 m); a coordenada exata é descartada.
   app.put('/me/localizacao', autenticar, async (req, res) => {
     const { consentimento, lat, lng } = req.body || {};
     if (typeof consentimento !== 'boolean') return falha(res, 400, 'Informe o consentimento (true/false)');
@@ -332,7 +311,6 @@ export function criarApp(db, {
     res.json({ compartilha_localizacao: true, precisao: 'aproximada (~500 m)' });
   });
 
-  // ---------- Locais esportivos (RF05) ----------
   app.get('/locais', autenticar, async (req, res) => {
     const lat = Number(req.query.lat);
     const lng = Number(req.query.lng);
@@ -353,14 +331,12 @@ export function criarApp(db, {
     res.json(lista);
   });
 
-  // ---------- Praticantes próximos (RF06, RN04 a RN07) ----------
   app.get('/usuarios/proximos', autenticar, async (req, res) => {
     const eu = await db.get('SELECT compartilha_localizacao, lat_aprox, lng_aprox FROM usuario WHERE id = ?', [req.usuarioId]);
     if (!eu.compartilha_localizacao) {
       return falha(res, 403, 'Compartilhe sua localização para ver praticantes próximos');
     }
     const raio = Math.min(Number(req.query.raio_m) || RAIO_PADRAO_M, RAIO_MAXIMO_M);
-    // Aceita uma lista (modalidades=1,3: ao menos uma em comum) ou o filtro único modalidade_id.
     const filtro = listaIds(req.query.modalidades) ?? listaIds(req.query.modalidade_id);
 
     const bloqueados = await bloqueadosDe(req.usuarioId);
@@ -374,8 +350,6 @@ export function criarApp(db, {
       .filter((c) => c.d <= raio);
     const modalidades = await modalidadesPor('usuario_modalidade', 'usuario_id', candidatos.map((c) => c.id));
 
-    // Somente faixa de distância: coordenadas nunca saem do servidor.
-    // Perfil privado: o filtro por modalidade se aplica, mas foto e modalidades não são exibidas.
     const resultado = candidatos
       .filter((c) => !filtro || modalidades.get(c.id).some((m) => filtro.includes(m.id)))
       .sort((a, b) => a.d - b.d)
@@ -389,7 +363,6 @@ export function criarApp(db, {
     res.json(resultado);
   });
 
-  // Ambos compartilham localização e estão a até RAIO_MAXIMO_M? Devolve a distância ou null.
   async function distanciaEntre(a, b) {
     const linhas = await db.all(
       'SELECT id, compartilha_localizacao, lat_aprox, lng_aprox FROM usuario WHERE id IN (?, ?)',
@@ -418,18 +391,15 @@ export function criarApp(db, {
       [a, b, b, a]
     ));
 
-  // Regra de contato: sem bloqueio e (próximos, em grupo em comum ou com conversa já iniciada).
   const podeConversar = async (a, b) =>
     a !== b && !(await existeBloqueio(a, b)) &&
     ((await distanciaEntre(a, b)) !== null || (await grupoEmComum(a, b)) || (await conversaExiste(a, b)));
 
-  // Dados públicos mínimos de um usuário para listas (foto só com perfil público).
   const resumoUsuario = async (id) => {
     const u = await db.get('SELECT id, nome, foto, perfil_publico FROM usuario WHERE id = ?', [id]);
     return u && { id: u.id, nome: u.nome, foto: u.perfil_publico ? u.foto : null };
   };
 
-  // Perfil de outro usuário. Privado: apenas o nome. Bloqueio em qualquer direção: 404.
   app.get('/usuarios/:id', autenticar, async (req, res) => {
     const id = Number(req.params.id);
     const u = await db.get('SELECT id, nome, bio, foto, perfil_publico FROM usuario WHERE id = ?', [id]);
@@ -448,7 +418,6 @@ export function criarApp(db, {
     });
   });
 
-  // ---------- Grupos (RF07, RF08) ----------
   app.post('/grupos', autenticar, async (req, res) => {
     const { nome, modalidade_id: modId, local_id: localId, data_hora: dataHora } = req.body || {};
     if (!nome || !modId || !localId || !dataHora) return falha(res, 400, 'Campos obrigatórios ausentes');
@@ -481,7 +450,6 @@ export function criarApp(db, {
       [req.usuarioId, ...(filtro || [])]
     );
     const bloqueados = await bloqueadosDe(req.usuarioId);
-    // Grupos cancelados continuam visíveis apenas para quem participa.
     res.json(
       linhas
         .filter((g) => !bloqueados.has(g.criador_id))
@@ -495,7 +463,6 @@ export function criarApp(db, {
   const participa = async (grupoId, usuarioId) =>
     !!(await db.get('SELECT 1 FROM participante_grupo WHERE grupo_id = ? AND usuario_id = ?', [grupoId, usuarioId]));
 
-  // ---------- Estado do chat do grupo por participante ----------
   const estadoChat = async (grupoId, usuarioId) =>
     (await db.get(
       'SELECT desde_id, lida_id FROM chat_grupo_membro WHERE grupo_id = ? AND usuario_id = ?',
@@ -505,7 +472,6 @@ export function criarApp(db, {
   const ultimaMensagemGrupo = async (grupoId) =>
     (await db.get('SELECT COALESCE(MAX(id), 0) AS id FROM mensagem_grupo WHERE grupo_id = ?', [grupoId])).id;
 
-  // Ao entrar, o participante passa a ver só as mensagens enviadas a partir de agora.
   const iniciarChat = async (grupoId, usuarioId) => {
     const atual = await ultimaMensagemGrupo(grupoId);
     await db.run(
@@ -514,7 +480,6 @@ export function criarApp(db, {
     );
   };
 
-  // Não lidas: depois da última lida (e do início da participação), de outros e sem bloqueio.
   async function naoLidasGrupo(grupoId, usuarioId, bloqueados) {
     const { desde_id: desde, lida_id: lida } = await estadoChat(grupoId, usuarioId);
     return (await db.all(
@@ -529,7 +494,6 @@ export function criarApp(db, {
   const gruposDoUsuario = async (usuarioId) =>
     (await db.all('SELECT grupo_id FROM participante_grupo WHERE usuario_id = ?', [usuarioId])).map((l) => l.grupo_id);
 
-  // Carrega o grupo e confirma que quem chama é o organizador; responde o erro e devolve null caso contrário.
   async function grupoDoDono(req, res) {
     const g = await buscarGrupo(req.params.id);
     let erro = null;
@@ -543,8 +507,6 @@ export function criarApp(db, {
     return g;
   }
 
-  // ---------- Detalhes e gestão do grupo (RF12) ----------
-  // A lista de participantes só é exibida a quem participa; os demais veem organizador e total.
   app.get('/grupos/:id', autenticar, async (req, res) => {
     const g = await buscarGrupo(req.params.id);
     if (!g || (await existeBloqueio(req.usuarioId, g.criador_id))) return falha(res, 404, 'Grupo não encontrado');
@@ -614,7 +576,6 @@ export function criarApp(db, {
     res.json({ id: g.id, cancelado: true });
   });
 
-  // O organizador remove alguém, ou o próprio participante sai (usuarioId = ele mesmo).
   app.delete('/grupos/:id/participantes/:usuarioId', autenticar, async (req, res) => {
     const g = await buscarGrupo(req.params.id);
     if (!g) return falha(res, 404, 'Grupo não encontrado');
@@ -644,8 +605,6 @@ export function criarApp(db, {
     res.status(201).json({ grupo_id: g.id });
   });
 
-  // ---------- Mensagens privadas (RF13) ----------
-  // Conversas do usuário, da mais recente para a mais antiga; conversas com bloqueio não aparecem.
   app.get('/conversas', autenticar, async (req, res) => {
     const eu = req.usuarioId;
     const bloqueados = await bloqueadosDe(eu);
@@ -669,7 +628,6 @@ export function criarApp(db, {
     res.json(conversas);
   });
 
-  // Total de mensagens não lidas (selo da aba): privadas e de grupos, sem contar bloqueados.
   app.get('/conversas/nao-lidas', autenticar, async (req, res) => {
     const eu = req.usuarioId;
     const bloqueados = await bloqueadosDe(eu);
@@ -684,7 +642,6 @@ export function criarApp(db, {
     res.json({ total: privadas + deGrupos });
   });
 
-  // Chats dos grupos em que o usuário participa e que já têm mensagens visíveis para ele.
   app.get('/conversas/grupos', autenticar, async (req, res) => {
     const eu = req.usuarioId;
     const bloqueados = await bloqueadosDe(eu);
@@ -716,9 +673,6 @@ export function criarApp(db, {
     res.json(lista);
   });
 
-  // ---------- Chat do grupo (RF13) ----------
-  // Apenas participantes leem e escrevem; grupo cancelado fica só leitura.
-  // Mensagens de quem tem bloqueio com o leitor não são exibidas para ele (RN06).
   async function grupoDoParticipante(req, res) {
     const g = await buscarGrupo(req.params.id);
     if (!g) {
@@ -778,8 +732,6 @@ export function criarApp(db, {
     res.status(201).json({ ...m, minha: true, autor: await resumoUsuario(req.usuarioId) });
   });
 
-  // Mensagens com um contato (as últimas 200, ou só as posteriores a ?depois=<id>).
-  // Ao ler, as mensagens recebidas são marcadas como lidas.
   app.get('/mensagens/:id', autenticar, async (req, res) => {
     const eu = req.usuarioId;
     const outro = Number(req.params.id);
@@ -820,17 +772,12 @@ export function criarApp(db, {
     res.status(201).json({ ...m, minha: true });
   });
 
-  // ---------- Fotos ----------
-  // URL de capacidade: o nome aleatório (96 bits) não é enumerável e só é revelado pela API
-  // a quem pode ver a foto. (Sem exigir token porque o <Image> do Android não envia cabeçalhos.)
   app.get('/fotos/:arquivo', async (req, res) => {
     const dados = await lerFoto(db, req.params.arquivo);
     if (!dados) return falha(res, 404, 'Foto não encontrada');
-    // O nome muda a cada troca de foto, então o conteúdo de um nome nunca muda.
     res.set('Cache-Control', 'public, max-age=31536000, immutable').type('image/jpeg').send(dados);
   });
 
-  // ---------- Segurança: bloquear e denunciar (RF09, RF10) ----------
   app.post('/bloqueios', autenticar, async (req, res) => {
     const alvo = Number(req.body?.usuario_id);
     if (!Number.isInteger(alvo) || alvo === req.usuarioId) return falha(res, 400, 'Usuário inválido');
@@ -850,7 +797,6 @@ export function criarApp(db, {
     res.status(201).json({ registrada: true });
   });
 
-  // Erros não tratados: registra no log do servidor e responde sem expor detalhes internos.
   app.use((erro, req, res, next) => {
     if (erro.status && erro.status < 500) return falha(res, erro.status, 'Requisição inválida');
     console.error(erro);

@@ -6,7 +6,6 @@ import CampoSenha from '../components/CampoSenha';
 import { api } from '../lib/api';
 import { cores, estilos } from '../lib/tema';
 
-// Recuperação de senha por código de 6 dígitos (RF15), em três etapas: e-mail, código e concluído.
 export default function RecuperarSenha() {
   const [etapa, setEtapa] = useState('email');
   const [email, setEmail] = useState('');

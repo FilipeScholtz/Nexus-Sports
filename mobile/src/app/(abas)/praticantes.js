@@ -13,7 +13,6 @@ import { useAuth } from '../../lib/auth';
 import { IconeEsporte } from '../../lib/esportes';
 import { cores, estilos } from '../../lib/tema';
 
-// Praticantes próximos com faixa de distância, bloqueio e denúncia (RF06, RF09, RF10, RN04, RN05).
 export default function Praticantes() {
   const { usuario } = useAuth();
   const favoritos = usuario.modalidades.map((m) => m.id);
@@ -38,10 +37,8 @@ export default function Praticantes() {
       .finally(() => setCarregando(false));
   }, [compartilha, filtro, raioKm, favoritos.join(',')]);
 
-  // Recarrega sempre que a aba ganha foco (ex.: depois de ativar a localização ou bloquear no perfil).
   useFocusEffect(carregar);
 
-  // Erros sobem para o painel, que os exibe na própria confirmação.
   async function bloquear(p) {
     await api('POST', '/bloqueios', { usuario_id: p.id });
     setPessoas((atual) => atual.filter((x) => x.id !== p.id));

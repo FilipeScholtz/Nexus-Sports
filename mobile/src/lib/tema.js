@@ -11,7 +11,6 @@ export const cores = {
   erro: '#DC2626',
 };
 
-// Estilos compartilhados pelas telas de formulário.
 export const estilos = StyleSheet.create({
   tela: { flexGrow: 1, justifyContent: 'center', padding: 24, backgroundColor: cores.fundo },
   titulo: { fontSize: 28, fontWeight: '700', color: cores.texto, marginBottom: 4 },
@@ -40,7 +39,6 @@ export const estilos = StyleSheet.create({
   botaoTexto: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
   link: { color: cores.primaria, fontSize: 15, fontWeight: '600', textAlign: 'center', marginTop: 20 },
   erro: { color: cores.erro, fontSize: 14, marginBottom: 12 },
-  // Telas internas (abas): conteúdo a partir do topo.
   telaTopo: { flex: 1, backgroundColor: cores.fundo },
   cabecalho: { fontSize: 24, fontWeight: '700', color: cores.texto, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 8 },
   chip: {

@@ -10,7 +10,6 @@ import { dataParaISO, formatarDistancia, mascararData, mascararHora } from '../.
 import { CENTRO_PADRAO, obterPosicao } from '../../lib/localizacao';
 import { cores, estilos } from '../../lib/tema';
 
-// Data e hora válidas e no futuro? ("08/11/2026", "16:00")
 function validarDataHora(data, hora) {
   if (data.length !== 10 || hora.length !== 5) return 'Informe a data (DD/MM/AAAA) e a hora (HH:MM).';
   const [dia, mes, ano] = data.split('/').map(Number);
@@ -22,7 +21,6 @@ function validarDataHora(data, hora) {
   return null;
 }
 
-// Criação de grupo ou dupla com modalidade, local, data e hora (RF07).
 export default function NovoGrupo() {
   const { usuario } = useAuth();
   const [modalidades, setModalidades] = useState([]);
@@ -45,7 +43,6 @@ export default function NovoGrupo() {
     })();
   }, []);
 
-  // Locais (até 20 km) que comportam o esporte escolhido, do mais próximo ao mais distante.
   useEffect(() => {
     if (!centro || !modalidadeId) return;
     setLocalId(null);

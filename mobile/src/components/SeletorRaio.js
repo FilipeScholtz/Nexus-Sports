@@ -2,7 +2,6 @@ import { Text, View } from 'react-native';
 import { estilos } from '../lib/tema';
 import Chip from './Chip';
 
-// Raios oferecidos ao usuário; o máximo de 20 km segue a RN07.
 const RAIOS_KM = [2, 5, 10, 20];
 
 export default function SeletorRaio({ raioKm, onChange }) {

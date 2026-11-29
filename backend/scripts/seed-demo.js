@@ -1,6 +1,3 @@
-// Popula o banco (DATABASE_URL) com praticantes e grupos de demonstração; os locais vêm do catálogo em db.js.
-// Uso: npm run seed:demo   (centro opcional via DEMO_LAT e DEMO_LNG)
-// Senha de todos os usuários de demonstração: demo12345
 import { abrirBanco, MODALIDADES, popularBase } from '../src/db.js';
 import { hashSenha } from '../src/app.js';
 import { aproximarCoordenada } from '../src/geo.js';
@@ -12,7 +9,7 @@ const CENTRO = {
   lat: Number(process.env.DEMO_LAT) || -30.0346,
   lng: Number(process.env.DEMO_LNG) || -51.2177,
 };
-const RAIO_GRAUS = 0.036; // ~4 km
+const RAIO_GRAUS = 0.036;
 
 if (await db.get("SELECT 1 FROM usuario WHERE email = 'demo1@nexus.test'")) {
   console.log('Dados de demonstração já existem; nada foi alterado.');
@@ -44,14 +41,12 @@ for (const [i, nome] of nomes.entries()) {
     CENTRO.lat + (Math.random() * 2 - 1) * RAIO_GRAUS,
     CENTRO.lng + (Math.random() * 2 - 1) * RAIO_GRAUS
   );
-  // A cada 4 usuários, 1 mantém o perfil privado (padrão), para demonstrar a diferença.
   const publico = i % 4 === 3 ? 0 : 1;
   const { id } = await db.run(
     `INSERT INTO usuario (nome, email, senha_hash, data_nascimento, compartilha_localizacao, lat_aprox, lng_aprox, bio, perfil_publico)
      VALUES (?, ?, ?, '1995-06-15', 1, ?, ?, ?, ?)`,
     [nome, `demo${i + 1}@nexus.test`, senha, a.lat, a.lng, bios[i % bios.length], publico]
   );
-  // 1 a 3 modalidades por usuário, garantindo todas representadas.
   const sortear = () => idsModalidades[Math.floor(Math.random() * idsModalidades.length)];
   const mods = new Set([idsModalidades[i % idsModalidades.length], sortear(), sortear()]);
   for (const m of [...mods].slice(0, 1 + (i % 3))) {

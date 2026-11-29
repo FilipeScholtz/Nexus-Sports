@@ -3,8 +3,6 @@ import { Animated, KeyboardAvoidingView, Modal, Pressable, View } from 'react-na
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { cores } from '../lib/tema';
 
-// Painel que sobe da parte de baixo da tela, com fundo escurecido.
-// Fecha ao tocar fora, no botão Voltar do Android ou por aoFechar.
 export default function PainelInferior({ visivel, aoFechar, children }) {
   const insets = useSafeAreaInsets();
   const deslocamento = useRef(new Animated.Value(400)).current;

@@ -1,6 +1,5 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 
-// Ícone de cada modalidade (pelo nome cadastrado no back-end).
 const ICONES = {
   Corrida: 'run',
   Futebol: 'soccer',

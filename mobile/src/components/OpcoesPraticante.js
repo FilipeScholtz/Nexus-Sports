@@ -6,8 +6,6 @@ import { cores, estilos } from '../lib/tema';
 import Avatar from './Avatar';
 import PainelInferior from './PainelInferior';
 
-// Painel inferior com as ações sobre um praticante: mensagem (RF13, opcional),
-// denunciar (RF10) e bloquear (RF09, RN06). O bloqueio é confirmado dentro do próprio painel.
 export default function OpcoesPraticante({ pessoa, aoFechar, aoDenunciar, aoBloquear, aoMensagem }) {
   const [confirmando, setConfirmando] = useState(false);
   const [enviando, setEnviando] = useState(false);

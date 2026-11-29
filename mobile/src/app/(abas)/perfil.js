@@ -15,7 +15,6 @@ import { cores, estilos } from '../../lib/tema';
 
 const cartao = { backgroundColor: cores.superficie, borderWidth: 1, borderColor: cores.borda, borderRadius: 12, padding: 16, marginBottom: 16 };
 
-// Perfil do próprio usuário: foto, bio, visibilidade, esportes e localização (RF03, RF04, RF14).
 export default function Perfil() {
   const { usuario, recarregar, sair } = useAuth();
   const [erro, setErro] = useState('');
@@ -46,7 +45,6 @@ export default function Perfil() {
 
   const alternarPublico = (valor) => executar(() => api('PUT', '/me/perfil', { perfil_publico: valor }));
 
-  // Revogar apaga a posição aproximada guardada no servidor (RN03).
   const revogar = () =>
     setConfirmacao({
       titulo: 'Desativar localização?',
@@ -168,7 +166,6 @@ export default function Perfil() {
   );
 }
 
-// Troca de senha (RF15). O servidor devolve um token novo para manter este aparelho conectado.
 function TrocarSenha({ aberto, aoFechar, aoConcluir }) {
   const [atual, setAtual] = useState('');
   const [nova, setNova] = useState('');
@@ -224,14 +221,12 @@ function TrocarSenha({ aberto, aoFechar, aoConcluir }) {
   );
 }
 
-// Edição de nome e bio no painel inferior.
 function EditarPerfil({ aberto, usuario, aoFechar, aoSalvar }) {
   const [nome, setNome] = useState(usuario.nome);
   const [bio, setBio] = useState(usuario.bio || '');
   const [salvando, setSalvando] = useState(false);
   const [preenchido, setPreenchido] = useState(false);
 
-  // Preenche os campos com os dados atuais a cada abertura.
   if (aberto && !preenchido) {
     setPreenchido(true);
     setNome(usuario.nome);

@@ -2,7 +2,6 @@ import { abrirBanco, popularBase } from './db.js';
 import { criarApp } from './app.js';
 
 const producao = process.env.NODE_ENV === 'production';
-// Em produção/homologação, o servidor não sobe sem um segredo próprio para assinar os tokens.
 if (producao && !process.env.JWT_SECRET) {
   console.error('Defina a variável JWT_SECRET antes de iniciar o servidor.');
   process.exit(1);

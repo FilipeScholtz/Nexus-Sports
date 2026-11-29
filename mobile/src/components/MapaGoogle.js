@@ -4,11 +4,8 @@ import { WebView } from 'react-native-webview';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { cores } from '../lib/tema';
 
-// Chave do Maps JavaScript API (chave de demonstração do Google, para testes e protótipos).
 const CHAVE = process.env.EXPO_PUBLIC_GOOGLE_MAPS_JS_KEY;
 
-// Página com o Google Maps (API JavaScript). Conversa com o app por mensagens:
-// página -> app: {tipo:'pronto'|'local'|'falha'}; app -> página: definirLocais(...) e focar(...).
 const pagina = (centro, minhaPosicao) => `<!doctype html>
 <html><head>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
@@ -17,7 +14,6 @@ const pagina = (centro, minhaPosicao) => `<!doctype html>
 <script>
   const enviar = (msg) => window.ReactNativeWebView.postMessage(JSON.stringify(msg));
   let mapa, marcadores = [];
-  // Chamada pelo Google quando a chave é recusada (inválida, expirada ou limite diário atingido).
   window.gm_authFailure = () => enviar({ tipo: 'falha' });
   window.iniciar = () => {
     mapa = new google.maps.Map(document.getElementById('mapa'), {
@@ -45,12 +41,10 @@ const pagina = (centro, minhaPosicao) => `<!doctype html>
   onerror="enviar({ tipo: 'falha' })"></script>
 </body></html>`;
 
-// Mapa dos locais esportivos. `ref.current.focar(local)` centraliza o mapa num local.
 const MapaGoogle = forwardRef(function MapaGoogle({ centro, minhaPosicao, locais, aoTocarLocal }, ref) {
   const webview = useRef(null);
   const [pronto, setPronto] = useState(false);
   const [falhou, setFalhou] = useState(!CHAVE);
-  // A página só é montada uma vez por centro; marcadores e foco vão por injeção de JavaScript.
   const [html] = useState(() => pagina(centro, minhaPosicao));
 
   const executar = (codigo) => webview.current?.injectJavaScript(`${codigo}; true;`);

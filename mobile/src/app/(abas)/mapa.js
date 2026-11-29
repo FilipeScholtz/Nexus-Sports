@@ -13,7 +13,6 @@ import { formatarDistancia } from '../../lib/formato';
 import { CENTRO_PADRAO, obterPosicao } from '../../lib/localizacao';
 import { cores, estilos } from '../../lib/tema';
 
-// Mapa e lista de espaços esportivos por raio e esporte (RF05, RF11).
 export default function Mapa() {
   const { usuario } = useAuth();
   const mapa = useRef(null);
@@ -29,7 +28,6 @@ export default function Mapa() {
   const [erro, setErro] = useState('');
   const [rotaPara, setRotaPara] = useState(null);
 
-  // Com consentimento usa a posição do celular (só exibida no mapa, nunca enviada); sem ele, o centro padrão.
   useEffect(() => {
     (async () => {
       const pos = compartilha ? await obterPosicao().catch(() => null) : null;
@@ -53,7 +51,6 @@ export default function Mapa() {
 
   const focar = (l) => mapa.current?.focar(l);
 
-  // Toque no marcador: centraliza e oferece a rota.
   const aoTocarMarcador = (id) => {
     const l = locais.find((x) => x.id === id);
     if (!l) return;

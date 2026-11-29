@@ -10,7 +10,6 @@ import { IconeEsporte } from '../../lib/esportes';
 import { formatarDataHora } from '../../lib/formato';
 import { cores, estilos } from '../../lib/tema';
 
-// Lista de grupos e entrada em grupo (RF07, RF08).
 export default function Grupos() {
   const { usuario } = useAuth();
   const favoritos = usuario.modalidades.map((m) => m.id);
@@ -31,7 +30,6 @@ export default function Grupos() {
       .finally(() => setCarregando(false));
   }, [filtro, favoritos.join(',')]);
 
-  // Recarrega ao voltar para a aba (ex.: depois de criar um grupo).
   useFocusEffect(carregar);
 
   async function entrar(g) {

@@ -4,7 +4,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { definirAoMudarDemora } from '../lib/api';
 import { cores } from '../lib/tema';
 
-// Faixa no topo da tela enquanto alguma requisição estiver demorando (servidor acordando).
 export default function AvisoServidor() {
   const insets = useSafeAreaInsets();
   const [demorando, setDemorando] = useState(false);

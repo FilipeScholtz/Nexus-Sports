@@ -3,7 +3,6 @@ import { Pressable, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { cores, estilos } from '../lib/tema';
 
-// Campo de senha com botão de olho para mostrar ou ocultar o texto.
 export default function CampoSenha(props) {
   const [visivel, setVisivel] = useState(false);
 

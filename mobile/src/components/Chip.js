@@ -2,7 +2,6 @@ import { Pressable, Text } from 'react-native';
 import { IconeEsporte } from '../lib/esportes';
 import { cores, estilos } from '../lib/tema';
 
-// Botão em formato de pílula, com ícone de esporte opcional.
 export default function Chip({ ativo, onPress, texto, esporte }) {
   return (
     <Pressable

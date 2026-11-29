@@ -9,7 +9,6 @@ import { fonteFoto } from '../../../lib/api';
 import { useChat } from '../../../lib/chat';
 import { cores, estilos } from '../../../lib/tema';
 
-// Chat do grupo, aberto a todos os participantes (RF13). Grupo cancelado: só leitura.
 export default function ChatGrupo() {
   const { id } = useLocalSearchParams();
   const [grupo, setGrupo] = useState(null);

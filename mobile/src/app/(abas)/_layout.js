@@ -7,7 +7,6 @@ import { cores } from '../../lib/tema';
 
 const icone = (nome) => ({ color, size }) => <Ionicons name={nome} size={size} color={color} />;
 
-// Intervalo de atualização do selo de mensagens não lidas.
 const INTERVALO_SELO_MS = 10000;
 
 export default function LayoutAbas() {

@@ -3,8 +3,6 @@ import { formatarHora } from '../lib/formato';
 import { cores } from '../lib/tema';
 import Avatar from './Avatar';
 
-// Balão de mensagem. As minhas ficam à direita, em laranja; no chat do grupo,
-// as dos outros mostram foto/iniciais e nome do autor.
 export default function BalaoMensagem({ mensagem: m, mostrarAutor = false }) {
   const balao = (
     <View

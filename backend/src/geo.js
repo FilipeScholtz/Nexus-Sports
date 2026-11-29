@@ -1,9 +1,6 @@
-// Funções geográficas e de privacidade de localização.
-
 const RAIO_TERRA_M = 6371000;
 const toRad = (g) => (g * Math.PI) / 180;
 
-// Distância entre dois pontos (fórmula de Haversine), em metros.
 export function haversine(lat1, lng1, lat2, lng2) {
   const dLat = toRad(lat2 - lat1);
   const dLng = toRad(lng2 - lng1);
@@ -13,8 +10,6 @@ export function haversine(lat1, lng1, lat2, lng2) {
   return 2 * RAIO_TERRA_M * Math.asin(Math.sqrt(a));
 }
 
-// Passo da grade de aproximação: 0,005 grau ≈ 555 m de latitude.
-// A coordenada exata do usuário NUNCA é persistida; guarda-se só o centro da célula.
 export const PASSO_GRADE = 0.005;
 
 export function aproximar(valor) {
@@ -28,7 +23,6 @@ export function aproximarCoordenada(lat, lng) {
   };
 }
 
-// Faixas de distância exibidas a outros usuários (nunca o valor exato).
 export function faixaDistancia(metros) {
   if (metros < 1000) return 'menos de 1 km';
   if (metros < 2000) return '1 a 2 km';

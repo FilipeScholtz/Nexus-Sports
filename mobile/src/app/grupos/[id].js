@@ -16,7 +16,6 @@ import { cores, estilos } from '../../lib/tema';
 
 const secao = { backgroundColor: cores.superficie, borderWidth: 1, borderColor: cores.borda, borderRadius: 12, padding: 16, marginBottom: 16 };
 
-// Detalhes do grupo: participantes, entrar/sair e gestão pelo organizador (RF12).
 export default function DetalheGrupo() {
   const { id } = useLocalSearchParams();
   const { usuario } = useAuth();
@@ -33,7 +32,6 @@ export default function DetalheGrupo() {
 
   useFocusEffect(carregar);
 
-  // Executa uma ação e recarrega o grupo; erros aparecem no topo da tela.
   async function executar(acao) {
     setErro('');
     setOcupado(true);
@@ -262,7 +260,6 @@ function Linha({ icone, texto }) {
   );
 }
 
-// Edição de nome e descrição, no painel inferior.
 function EditarGrupo({ grupo, aoFechar, aoSalvar }) {
   const [nome, setNome] = useState('');
   const [descricao, setDescricao] = useState('');
@@ -270,7 +267,6 @@ function EditarGrupo({ grupo, aoFechar, aoSalvar }) {
   const [salvando, setSalvando] = useState(false);
   const [abertoPara, setAbertoPara] = useState(null);
 
-  // Preenche os campos ao abrir.
   if (grupo && abertoPara !== grupo.id) {
     setAbertoPara(grupo.id);
     setNome(grupo.nome);

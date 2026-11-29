@@ -16,7 +16,6 @@ const ITENS = [
   ['refresh-outline', 'Você decide', 'Pode desativar a qualquer momento no Perfil, e a posição guardada é apagada.'],
 ];
 
-// Consentimento de localização (RF04, RN01): explicado antes de pedir a permissão do sistema.
 export default function Consentimento() {
   const { usuario, recarregar } = useAuth();
   const { editar } = useLocalSearchParams();

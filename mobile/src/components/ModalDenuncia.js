@@ -3,7 +3,6 @@ import { Alert, Modal, Pressable, Text, TextInput, View } from 'react-native';
 import { api } from '../lib/api';
 import { cores, estilos } from '../lib/tema';
 
-// Denúncia com motivo obrigatório (RF10). `pessoa` = { id, nome } ou null (fechado).
 export default function ModalDenuncia({ pessoa, aoFechar }) {
   const [motivo, setMotivo] = useState('');
   const [erro, setErro] = useState('');

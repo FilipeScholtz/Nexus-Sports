@@ -3,8 +3,6 @@ import { Pressable, Text, View } from 'react-native';
 import { cores, estilos } from '../lib/tema';
 import PainelInferior from './PainelInferior';
 
-// Confirmação de ação no painel inferior. `pedido` = { titulo, mensagem, textoConfirmar, acao }
-// ou null (fechado). A ação é assíncrona; se falhar, o erro aparece no próprio painel.
 export default function Confirmacao({ pedido, aoFechar }) {
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState('');

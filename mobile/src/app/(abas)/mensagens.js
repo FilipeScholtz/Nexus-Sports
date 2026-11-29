@@ -9,10 +9,8 @@ import { IconeEsporte } from '../../lib/esportes';
 import { formatarQuando } from '../../lib/formato';
 import { cores, estilos } from '../../lib/tema';
 
-// Intervalo de atualização da lista enquanto a aba está aberta.
 const INTERVALO_MS = 5000;
 
-// Junta conversas privadas e chats de grupo numa lista única, da mais recente para a mais antiga.
 function juntarConversas(privadas, grupos) {
   const itens = [
     ...privadas.map((c) => ({
@@ -44,7 +42,6 @@ function juntarConversas(privadas, grupos) {
   return itens.sort((a, b) => b.criado_em.localeCompare(a.criado_em));
 }
 
-// Conversas privadas e chats de grupo (RF13).
 export default function Mensagens() {
   const [conversas, setConversas] = useState(null);
   const [erro, setErro] = useState('');

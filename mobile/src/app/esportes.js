@@ -8,7 +8,6 @@ import { IconeEsporte } from '../lib/esportes';
 import { marcar } from '../lib/preferencias';
 import { cores, estilos } from '../lib/tema';
 
-// Seleção de esportes favoritos (RF03). Aberta após o primeiro login ou pelo Perfil (?editar=1).
 export default function Esportes() {
   const { usuario, recarregar } = useAuth();
   const { editar } = useLocalSearchParams();

@@ -10,7 +10,6 @@ import { api } from '../../lib/api';
 import { IconeEsporte } from '../../lib/esportes';
 import { cores, estilos } from '../../lib/tema';
 
-// Perfil de outro praticante (RF14). Perfil privado mostra apenas o nome.
 export default function PerfilUsuario() {
   const { id } = useLocalSearchParams();
   const [pessoa, setPessoa] = useState(null);

@@ -5,7 +5,6 @@ import { useAuth } from '../lib/auth';
 import { foiMarcado } from '../lib/preferencias';
 import { cores } from '../lib/tema';
 
-// Decide a primeira tela: login -> esportes favoritos -> consentimento -> abas.
 export default function Entrada() {
   const { usuario, carregando } = useAuth();
   const [destino, setDestino] = useState(null);
